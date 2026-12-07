@@ -15,8 +15,9 @@ DS ¥13.95 ↗   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h ↗   ⟳
   a countdown to that window's next refresh.
 
 On a narrow header (under 720 px) the readout switches to a compact form —
-one decimal, short labels, no countdowns or arrows — and truncates with an
-ellipsis rather than clipping a glyph when even that does not fit.
+one decimal, short labels, countdowns kept (`¥12.1 · 0%↻16m W56%↻6d9h`), no
+arrows or refresh button — and truncates with an ellipsis rather than clipping a
+glyph when even that does not fit.
 
 Each readout carries its own warning state and links to that provider's top-up
 page (DeepSeek: `platform.deepseek.com/top_up`; MiniMax: the console plan page of

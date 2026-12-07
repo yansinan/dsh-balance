@@ -257,10 +257,12 @@ window.__ModuleLoader__.load({
       return `${symbol}${text}`
     }
 
-    /** One window as `5h0%` / `56%`, for the compact tier. */
-    const shortWindow = (label, entry) => {
+    /** One window as `0%↻21m` / `周56%↻6d9h`, for the compact tier. */
+    const shortWindow = (label, entry, now) => {
       const percent = remainingPercent(entry)
-      return percent === undefined ? undefined : `${label}${percent.toFixed(0)}%`
+      if (percent === undefined) return undefined
+      const left = duration(entry?.resetAt, now)
+      return `${label}${percent.toFixed(0)}%${left === undefined ? '' : `↻${left}`}`
     }
 
     /**
@@ -304,8 +306,8 @@ window.__ModuleLoader__.load({
         const severity = Math.max(percentSeverity(remainingPercent(session)), percentSeverity(remainingPercent(weekly)))
         const parts = []
         if (compact) {
-          const sessionText = shortWindow('5h', session)
-          const weeklyText = shortWindow(text.weekShort, weekly)
+          const sessionText = shortWindow('', session, now)
+          const weeklyText = shortWindow(text.weekShort, weekly, now)
           if (sessionText !== undefined) parts.push(h('span', { key: 'session' }, sessionText))
           if (weeklyText !== undefined) parts.push(h('span', { key: 'weekly' }, weeklyText))
         } else {
@@ -317,7 +319,7 @@ window.__ModuleLoader__.load({
         if (parts.length > 0) {
           const children = compact ? [] : [h('span', { key: 'label' }, 'MM')]
           parts.forEach((part, index) => {
-            if (index > 0) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
+            if (index > 0 && !compact) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
             children.push(part)
           })
           chips.push(chip(severity, 'minimax',

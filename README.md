@@ -28,10 +28,11 @@ dims the DeepSeek number and vice versa:
 | MiniMax window remaining | 20% or less | amber, bold |
 | MiniMax window remaining | 0% | red, bold |
 
-On a narrow header — a phone, under 720 px — the readout drops to one decimal
-and short labels, `¥12.1 · 5h0% · W56%`, without countdowns, arrows, or the
-refresh button; both readouts stay links. A header too narrow even for that
-truncates with an ellipsis instead of clipping a glyph.
+On a narrow header — a phone, under 720 px — the readout drops to one decimal,
+short labels and keeps the countdowns: `¥12.1 · 0%↻16m W56%↻6d9h` (Chinese UI:
+`周56%↻6d9h`), without arrows or the refresh button; both readouts stay links. A
+header too narrow even for that truncates with an ellipsis instead of clipping a
+glyph.
 
 Each readout is a **link**: clicking it opens that provider's top-up page in a
 new tab. Hovering shows every figure with its exact reset moment, `⟳` forces a
