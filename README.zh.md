@@ -1,50 +1,81 @@
-# dsh-balance
+# dsh-balance-readout
 
-在 DeepSeek Harness（DSH）Web UI 的对话标题行里显示 DeepSeek 余额与 MiniMax Token Plan 额度。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web UI 的对话标题行里显示
+DeepSeek 余额与 MiniMax Token Plan 额度。
 
 [English](README.md)
 
 ![对话标题行的读数](docs/pill.png)
 
-读数就在会话标题旁边：
+会话标题旁边是两块**互相独立**的读数：
 
 ```
-¥13.78 · MM 5h 0% · week 56%
+DS ¥12.87   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h
 ```
 
-- **DeepSeek** —— 这个 API Key 的账户余额（按币种）。
-- **MiniMax** —— Token Plan 当期 5 小时窗口与本周窗口的剩余百分比。
+- **DeepSeek**（`DS`）—— 这个 API Key 的账户余额（按币种）。
+- **MiniMax**（`MM`）—— Token Plan 各窗口（当期 5 小时窗口、本周窗口）的剩余百分比，
+  后面跟下次刷新的倒计时（`↻1h3m` = 该窗口还剩 1 小时 3 分）。
 
-按剩余多少自动变色，悬停能看到每项的重置时间，点一下强制刷新，平时每分钟自刷新一次。
+两块**各自带警告状态**，MiniMax 用光不会把 DeepSeek 一起染红，反之亦然：
 
-| 读数 | 阈值 | 颜色 |
+| 读数 | 条件 | 颜色 |
 |---|---|---|
-| DeepSeek 余额 | 低于 5 | 琥珀色 |
-| DeepSeek 余额 | 低于 1 | 红色 |
-| MiniMax 窗口剩余 | ≤ 20% | 琥珀色 |
-| MiniMax 窗口剩余 | 0% | 红色 |
+| DeepSeek 余额 | 低于 5 | 琥珀色加粗 |
+| DeepSeek 余额 | 低于 1 | 红色加粗 |
+| MiniMax 窗口剩余 | ≤ 20% | 琥珀色加粗 |
+| MiniMax 窗口剩余 | 0% | 红色加粗 |
+
+悬停可看到每项的精确重置时刻；点一下强制刷新，平时每分钟自刷新一次。倒计时每 30 秒走一次，
+窄屏（≤720px）时自动隐藏，避免把标题行挤坏。
 
 ## 前置要求
 
 - DSH 0.2.x，且使用 Web profile（`dsh web`）。
-- 余额需要 DeepSeek API Key；额度需要 MiniMax Key，且必须是 Token Plan 订阅 Key
+- 余额需要 DeepSeek API Key；额度需要 MiniMax Key，且必须是 **Token Plan 订阅 Key**
   （按量付费 Key 没有窗口，会退化成显示余额）。
 
 ## 安装
 
-1. 把这个目录放到一个长期存在的路径，例如 `~/plugins/dsh-balance`。
-2. 在 DSH 的 **插件** 页面添加本地目录，或用插件管理器按绝对路径安装为 bundle：
+### 让 agent 安装（推荐）
 
-   ```
-   plugin_manager install_bundle target=/home/<you>/plugins/dsh-balance
-   ```
+在 DSH 会话里，agent 用它的 `plugin_manager` 工具即可完成安装——安装 bundle 的同时会装包并在
+profile 里启用它：
 
-   安装方式是目录软链，之后改这些文件即改插件行为，不需要重装。
-3. 配好凭据（见下），刷新页面。
+```
+plugin_manager action=install_bundle target=github:yansinan/dsh-balance
+```
 
-## 凭据
+可用的 target：
 
-插件读 DSH 的凭据库（`$DSH_HOME/.credentials.yaml`）：
+| target | 适用场景 |
+|---|---|
+| `github:yansinan/dsh-balance` | 直接从这个仓库装 |
+| `/absolute/path/to/dsh-balance` | 本机已有 checkout（软链安装，改文件即生效） |
+| `dsh-balance-readout` | 发布到 npm 之后 |
+
+装完 agent 可以这样确认装配成功、并在会话里看到读数：
+
+```
+plugin_manager action=list_bundles            # 该 bundle 显示为 enabled
+dsh --profile web --dump-config | grep provider-balance
+```
+
+没有 `plugin_manager` 工具时，等价操作是 DSH 界面里的 **插件 → 添加插件**，把上面的 target 粘进去。
+从本地目录安装是软链，之后改这些文件即改插件行为，不需要重装。
+
+### 手工用 CLI
+
+```sh
+# 先 clone
+git clone https://github.com/yansinan/dsh-balance
+dsh plugin --profile web add /absolute/path/to/dsh-balance
+# 然后在「插件」页把该 bundle 启用一次（或用 plugin_manager set_bundle）
+```
+
+### 凭据
+
+凭据**归用户所有**：插件不会索取，也不会写入。放进 DSH 的凭据库（`$DSH_HOME/.credentials.yaml`）：
 
 ```yaml
 refs:
@@ -52,17 +83,17 @@ refs:
   MINIMAX_API_KEY: sk-cp-...
 ```
 
-MiniMax 的 Key 属于且只属于一个平台。插件会记住上次成功的 host，否则先试国际站再试国内站，
-遇到 `invalid api key` 的 host 会自动跳过。
+凭据库在每次请求时读取且有文件监听，改完不用重启。MiniMax 的 Key 只属于一个平台，插件会记住上次
+成功的 host，否则先试国际站再试国内站，遇到 `invalid api key` 的 host 自动跳过。
 
 ## 实现方式
 
 一个包里的两半：
 
-- **Host**（`index.js`）—— 读凭据、请求两家接口、缓存 60 秒，通过 `/api/balance/snapshot`
-  输出；该路由用 DSH 自己的连接准入校验，所以和 Web UI 其余请求一样需要浏览器会话 cookie。
-- **Client**（`client.js`）—— 一个很小的模块，注册进
-  `conversation.session.header.actions` 槽位并渲染那枚读数。
+- **Host**（`index.js`）—— 读凭据、请求两家接口、缓存 60 秒，通过 `/api/balance/snapshot` 输出；
+  该路由用 DSH 自己的连接准入校验，和 Web UI 其余请求一样需要浏览器会话 cookie。
+- **Client**（`client.js`）—— 一个很小的模块，注册进 `conversation.session.header.actions` 槽位，
+  渲染那两块读数。
 
 | 提供方 | 接口 |
 |---|---|
@@ -70,7 +101,30 @@ MiniMax 的 Key 属于且只属于一个平台。插件会记住上次成功的 
 | MiniMax（Token Plan） | `GET {host}/v1/token_plan/remains` |
 | MiniMax（按量付费） | `GET {host}/account/query_balance` |
 
-凭据不会下发到浏览器：Client 只拿到数字。
+## 安全
+
+- **仓库里没有任何凭据**：所有 Key 只存在于 DSH 凭据库或运行 DSH 那台机器的环境里。
+- **浏览器永远拿不到 Key**：请求由 Host 发起，`/api/balance/snapshot` 只返回数字。
+- Key 走 `Authorization` 头、不进 URL，不会落在访问日志里；错误只回状态码加简短原因。
+- 从陌生来源安装前，可以先审一遍：
+
+  ```sh
+  grep -rInE 'sk-[A-Za-z0-9_-]{16,}|api[_-]?key\s*[:=]\s*\S' . --exclude-dir=.git
+  ```
+
+  干净的 checkout 不会有任何输出。
+
+## 发布到 npm（可选）
+
+包名 `dsh-balance-readout` 已经可以直接发布（`publishConfig.access: public`，没有 `private` 标记）。
+`npm login` 之后：
+
+```sh
+npm publish
+```
+
+发布后所有 DSH 实例的安装 target 就可以写成 `dsh-balance-readout`。每次发布前记得改
+`package.json` 的 `version`。
 
 ## 限制
 

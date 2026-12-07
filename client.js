@@ -1,11 +1,12 @@
 /**
- * Client half of the balance bundle: one compact readout in the chat Session
- * header (next to the title) showing the DeepSeek balance and the MiniMax
- * quota windows, coloured by how much is left. The data comes from the Host
+ * Client half of the balance bundle: two independent readouts in the chat
+ * Session header (next to the title), one for the DeepSeek balance and one for
+ * the MiniMax quota windows, each coloured by its own state and, for MiniMax,
+ * counting down to the next quota refresh. The data comes from the Host
  * through one authenticated route; no credential reaches the browser.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-balance',
+  id: 'dsh-balance-readout',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -16,7 +17,6 @@ window.__ModuleLoader__.load({
     /** Labels for the two supported interface languages. */
     const TEXT = {
       zh: {
-        refresh: '刷新',
         deepseek: 'DeepSeek 余额',
         minimax: 'MiniMax 额度',
         session: '5h',
@@ -26,11 +26,11 @@ window.__ModuleLoader__.load({
         loading: '…',
         unauthorized: '需要登录',
         reset: '重置',
+        resetsIn: '后重置',
         exhausted: '已用尽',
         low: '偏低',
       },
       en: {
-        refresh: 'Refresh',
         deepseek: 'DeepSeek balance',
         minimax: 'MiniMax quota',
         session: '5h',
@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
         loading: '…',
         unauthorized: 'sign-in required',
         reset: 'resets',
+        resetsIn: 'to reset',
         exhausted: 'used up',
         low: 'low',
       },
@@ -52,7 +53,7 @@ window.__ModuleLoader__.load({
     /** A MiniMax window at or below this percentage is shown as a warning. */
     const PERCENT_WARN = 20
 
-    /** Severity ranks; a higher rank wins when the pill mixes states. */
+    /** Severity ranks; each readout carries its own. */
     const NORMAL = 0
     const WARN = 1
     const DANGER = 2
@@ -63,6 +64,10 @@ window.__ModuleLoader__.load({
       [WARN]: { color: 'var(--dsw-alias-state-warn-primary, #b45309)', background: 'rgb(217 119 6 / 12%)' },
       [DANGER]: { color: 'var(--dsw-alias-state-error-primary, #dc2626)', background: 'rgb(220 38 38 / 14%)' },
     }
+
+    /** Keep the countdowns off narrow screens, where the header clips. */
+    const STYLE_ID = 'dsh-balance-readout-style'
+    const STYLE_TEXT = '@media (max-width: 720px) { .dsh-balance-countdown { display: none !important; } }'
 
     /** Interface language, read from the document the plugin renders into. */
     const language = () => {
@@ -106,8 +111,27 @@ window.__ModuleLoader__.load({
       return undefined
     }
 
-    /** Reset moment of one window, in local time. */
-    const resetText = (iso) => {
+    /** Compact time until a moment: `39m`, `1h20m`, `6d9h`. */
+    const duration = (iso, now) => {
+      if (typeof iso !== 'string') return undefined
+      const target = Date.parse(iso)
+      if (!Number.isFinite(target)) return undefined
+      const ms = target - now
+      if (ms <= 0) return undefined
+      const minutes = Math.floor(ms / 60_000)
+      if (minutes < 60) return `${Math.max(1, minutes)}m`
+      const hours = Math.floor(minutes / 60)
+      if (hours < 24) {
+        const rest = minutes % 60
+        return rest === 0 ? `${hours}h` : `${hours}h${rest}m`
+      }
+      const days = Math.floor(hours / 24)
+      const rest = hours % 24
+      return rest === 0 ? `${days}d` : `${days}d${rest}h`
+    }
+
+    /** Local clock of a moment: `12-08 00:34`. */
+    const clock = (iso) => {
       if (typeof iso !== 'string') return undefined
       const date = new Date(iso)
       if (Number.isNaN(date.getTime())) return undefined
@@ -124,8 +148,22 @@ window.__ModuleLoader__.load({
       return models.find(entry => entry.model === 'general') ?? models[0]
     }
 
+    /** One line of the tooltip per window, including its reset moment. */
+    const windowLine = (label, entry, text, now) => {
+      const percent = remainingPercent(entry)
+      if (percent === undefined) return undefined
+      const severity = percentSeverity(percent)
+      const mark = severity === DANGER ? ` (${text.exhausted})` : severity === WARN ? ` (${text.low})` : ''
+      const left = duration(entry?.resetAt, now)
+      const at = clock(entry?.resetAt)
+      const when = left !== undefined && at !== undefined
+        ? ` — ${left} ${text.resetsIn} (${at})`
+        : at !== undefined ? ` — ${text.reset} ${at}` : ''
+      return `${text.minimax} · ${label}: ${percent.toFixed(0)}%${when}${mark}`
+    }
+
     /** Tooltip text describing both providers in full. */
-    const describe = (snapshot, text) => {
+    const describe = (snapshot, text, now) => {
       if (snapshot === undefined) return `${text.deepseek} / ${text.minimax}: ${text.loading}`
       const lines = []
       const deepseek = snapshot.deepseek
@@ -144,15 +182,9 @@ window.__ModuleLoader__.load({
       if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
         const model = generalModel(minimax)
         if (model !== undefined) {
-          for (const [label, entry] of [
-            [text.session, model.session],
-            [text.weekly, model.weekly],
-          ]) {
-            const percent = remainingPercent(entry)
-            if (percent === undefined) continue
-            const severity = percentSeverity(percent)
-            const mark = severity === DANGER ? ` (${text.exhausted})` : severity === WARN ? ` (${text.low})` : ''
-            lines.push(`${text.minimax} · ${label}: ${percent.toFixed(0)}% ${text.reset} ${resetText(entry.resetAt) ?? '-'}${mark}`)
+          for (const [label, entry] of [[text.session, model.session], [text.weekly, model.weekly]]) {
+            const line = windowLine(label, entry, text, now)
+            if (line !== undefined) lines.push(line)
           }
         }
       } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
@@ -165,11 +197,37 @@ window.__ModuleLoader__.load({
       return lines.join('\n')
     }
 
-    /** The compact header readout. */
+    /** A chip: one provider's readout with its own colour and tint. */
+    const chip = (severity, key, children) => h('span', {
+      key,
+      style: {
+        display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none',
+        padding: '2px 8px', borderRadius: 999,
+        background: LOOK[severity].background, color: LOOK[severity].color,
+        fontWeight: severity === NORMAL ? 400 : 600, whiteSpace: 'nowrap',
+      },
+    }, ...children)
+
+    /** One window's text inside the MiniMax chip: `5h 0% ↻1h20m`. */
+    const windowText = (label, entry, now) => {
+      const percent = remainingPercent(entry)
+      if (percent === undefined) return undefined
+      const left = duration(entry?.resetAt, now)
+      return h('span', { key: label, style: { display: 'inline-flex', alignItems: 'baseline', gap: 4 } },
+        h('span', null, `${label} ${percent.toFixed(0)}%`),
+        left === undefined ? null : h('span', {
+          className: 'dsh-balance-countdown',
+          style: { opacity: 0.75, fontVariantNumeric: 'tabular-nums' },
+        }, `↻${left}`),
+      )
+    }
+
+    /** The header readout: one chip per provider. */
     function BalancePill() {
       const [snapshot, setSnapshot] = useState(undefined)
       const [error, setError] = useState(undefined)
       const [busy, setBusy] = useState(false)
+      const [now, setNow] = useState(() => Date.now())
 
       const load = useCallback(async (force) => {
         setBusy(true)
@@ -188,6 +246,7 @@ window.__ModuleLoader__.load({
           }
           setError(undefined)
           setSnapshot(await response.json())
+          setNow(Date.now())
         } catch {
           setError('failed')
         } finally {
@@ -197,79 +256,76 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         load(false)
-        const timer = setInterval(() => { load(false) }, 60_000)
-        return () => clearInterval(timer)
+        const fetchTimer = setInterval(() => { load(false) }, 60_000)
+        // Countdowns move on their own between refresh requests.
+        const clockTimer = setInterval(() => { setNow(Date.now()) }, 30_000)
+        return () => {
+          clearInterval(fetchTimer)
+          clearInterval(clockTimer)
+        }
       }, [load])
 
       const text = language()
       const deepseek = snapshot?.deepseek
       const minimax = snapshot?.minimax
-      const parts = []
-      let worst = NORMAL
+      const chips = []
 
       if (error !== undefined) {
-        parts.push(h('span', { key: 'error', style: { opacity: 0.8, color: LOOK[DANGER].color } },
-          error === 'unauthorized' ? text.unauthorized : text.failed))
-        worst = DANGER
+        chips.push(chip(DANGER, 'error', [h('span', null, error === 'unauthorized' ? text.unauthorized : text.failed)]))
       } else if (snapshot === undefined) {
-        parts.push(h('span', { key: 'loading', style: { opacity: 0.7 } }, text.loading))
+        chips.push(chip(NORMAL, 'loading', [h('span', { style: { opacity: 0.7 } }, text.loading)]))
       } else {
+        // DeepSeek carries its own severity.
         if (deepseek?.status === 'ok' && deepseek.wallets.length > 0) {
           const wallet = deepseek.wallets[0]
-          const severity = moneySeverity(wallet)
-          worst = Math.max(worst, severity)
-          parts.push(h('span', {
-            key: 'deepseek',
-            style: { fontVariantNumeric: 'tabular-nums', color: LOOK[severity].color, fontWeight: severity === NORMAL ? 400 : 600 },
-          }, money(wallet)))
+          chips.push(chip(moneySeverity(wallet), 'deepseek', [h('span', null, `DS ${money(wallet)}`)]))
         } else if (deepseek?.status === 'unconfigured') {
-          parts.push(h('span', { key: 'deepseek', style: { opacity: 0.7 } }, 'DS —'))
+          chips.push(chip(NORMAL, 'deepseek', [h('span', { style: { opacity: 0.7 } }, 'DS —')]))
         }
+        // MiniMax carries the worst of its two windows.
         if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
           const model = generalModel(minimax)
-          const session = remainingPercent(model?.session)
-          const weekly = remainingPercent(model?.weekly)
-          const worstWindow = Math.max(percentSeverity(session), percentSeverity(weekly))
-          worst = Math.max(worst, worstWindow)
-          const segments = []
-          if (session !== undefined) segments.push(`${text.session} ${session.toFixed(0)}%`)
-          if (weekly !== undefined) segments.push(`${text.weekly} ${weekly.toFixed(0)}%`)
-          if (segments.length > 0) {
-            parts.push(h('span', {
-              key: 'minimax',
-              style: {
-                fontVariantNumeric: 'tabular-nums',
-                color: LOOK[worstWindow].color,
-                fontWeight: worstWindow === NORMAL ? 400 : 600,
-              },
-            }, `MM ${segments.join(' · ')}`))
+          const session = model?.session
+          const weekly = model?.weekly
+          const severity = Math.max(percentSeverity(remainingPercent(session)), percentSeverity(remainingPercent(weekly)))
+          const parts = []
+          const sessionText = windowText(text.session, session, now)
+          const weeklyText = windowText(text.weekly, weekly, now)
+          if (sessionText !== undefined) parts.push(sessionText)
+          if (weeklyText !== undefined) parts.push(weeklyText)
+          if (parts.length > 0) {
+            const children = [h('span', { key: 'label' }, 'MM')]
+            parts.forEach((part, index) => {
+              if (index > 0) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
+              children.push(part)
+            })
+            chips.push(chip(severity, 'minimax', children))
           }
         } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
-          parts.push(h('span', { key: 'minimax', style: { fontVariantNumeric: 'tabular-nums' } },
-            `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`))
+          chips.push(chip(NORMAL, 'minimax', [
+            h('span', null, `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`),
+          ]))
         } else if (minimax?.status === 'unconfigured') {
-          parts.push(h('span', { key: 'minimax', style: { opacity: 0.7 } }, 'MM —'))
+          chips.push(chip(NORMAL, 'minimax', [h('span', { style: { opacity: 0.7 } }, 'MM —')]))
         }
       }
 
       const children = []
-      parts.forEach((part, index) => {
-        if (index > 0) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
-        children.push(part)
+      chips.forEach((item, index) => {
+        if (index > 0) children.push(h('span', { key: `gap-${index}`, style: { opacity: 0.4 } }, '·'))
+        children.push(item)
       })
 
-      // The pill itself carries the tint, so a warning is visible before reading.
-      const look = LOOK[worst]
       return h('button', {
         type: 'button',
         onClick: () => { load(true) },
         disabled: busy,
-        title: describe(snapshot, text),
+        title: describe(snapshot, text, now),
         'aria-label': `${text.deepseek} / ${text.minimax}`,
         style: {
           display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none',
-          padding: '2px 8px', margin: '0 2px', border: 0, borderRadius: 999,
-          background: look.background, color: look.color,
+          padding: 0, margin: '0 2px', border: 0, borderRadius: 999,
+          background: 'transparent', color: 'inherit',
           font: 'inherit', fontSize: 12, lineHeight: '20px', cursor: busy ? 'wait' : 'pointer',
           opacity: busy ? 0.6 : 1, whiteSpace: 'nowrap',
         },
@@ -279,6 +335,15 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        // Countdowns hide themselves on narrow headers without re-rendering.
+        ctx.effect(() => {
+          if (document.getElementById(STYLE_ID) !== null) return () => {}
+          const style = document.createElement('style')
+          style.id = STYLE_ID
+          style.textContent = STYLE_TEXT
+          document.head.append(style)
+          return () => { style.remove() }
+        }, 'dsh-balance-readout: style')
         // The Session header row next to the title: the main-surface readout.
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
           name: 'conversation.session.header.actions',

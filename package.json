@@ -1,8 +1,6 @@
 {
-  "name": "@local/dsh-balance",
+  "name": "dsh-balance-readout",
   "version": "1.0.0",
-  "private": true,
-  "type": "module",
   "description": "DeepSeek balance and MiniMax Token Plan quota in the DeepSeek Harness Web UI chat header.",
   "license": "MIT",
   "repository": {
@@ -22,6 +20,9 @@
     "balance",
     "quota"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -52,5 +53,6 @@
         "@deepseek-ai/dsh-client-locale"
       ]
     }
-  }
+  },
+  "type": "module"
 }

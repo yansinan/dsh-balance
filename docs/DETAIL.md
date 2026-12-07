@@ -4,18 +4,19 @@ Shows what the configured providers have left, in the chat header of the Web UI.
 
 ## What it shows
 
-One compact readout in the Session header row, next to the Session title:
+Two independent readouts in the Session header row, next to the Session title:
 
 ```
-¥13.95 · MM 5h 0% · week 56%
+DS ¥13.95   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h
 ```
 
-- **DeepSeek** — the account balance of the DeepSeek API key (`¥13.95`).
-- **MiniMax** — the remaining percentage of the Token Plan's current 5-hour
-  window and its weekly window (`MM 5h … · week …`).
+- **DeepSeek** — the account balance of the DeepSeek API key.
+- **MiniMax** — the remaining percentage of each Token Plan window, followed by
+  a countdown to that window's next refresh.
 
-Hovering the readout lists the reset time of each window; clicking it forces a
-refresh. It also refreshes by itself every minute.
+Each readout carries its own warning state. Hovering lists every figure with its
+exact reset moment; clicking forces a refresh. The readout also refreshes every
+minute, and the countdowns tick every 30 seconds.
 
 ## Where the numbers come from
 
@@ -27,7 +28,8 @@ refresh. It also refreshes by itself every minute.
 
 The Host half of this bundle owns the credentials and performs the requests;
 the browser only receives the resulting numbers through `/api/balance/snapshot`,
-authorized by the same browser session cookie the rest of the Web UI uses.
+authorized by the same browser session cookie the rest of the Web UI uses. Keys
+travel in the `Authorization` header, never in a URL, and are never logged.
 
 ## Credentials
 
@@ -47,16 +49,15 @@ Chinese ones, skipping a host that answers "invalid api key".
 
 The readout colours itself from how much is left:
 
-| Reading | Threshold | Colour |
+| Readout | Condition | Colour |
 |---|---|---|
 | DeepSeek balance | below 5 | amber (warning) |
 | DeepSeek balance | below 1 | red (critical) |
 | MiniMax window remaining | 20% or less | amber (warning) |
 | MiniMax window remaining | 0% | red (critical) |
 
-The strongest state tints the whole pill and bolds the affected number, so a
-spent window is visible before reading it. Hovering the readout still lists
-every figure with its reset time.
+Each readout is tinted and bolded on its own, so a spent MiniMax window never
+dims the DeepSeek number and vice versa.
 
 ## Limitations
 

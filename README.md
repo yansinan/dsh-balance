@@ -1,56 +1,88 @@
-# dsh-balance
+# dsh-balance-readout
 
 DeepSeek balance and MiniMax Token Plan quota, right in the chat header of the
-DeepSeek Harness (DSH) Web UI.
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web UI.
 
 [中文说明](README.zh.md)
 
 ![Readout in the Session header](docs/pill.png)
 
-The readout sits next to the Session title:
+Two independent readouts sit next to the Session title:
 
 ```
-¥13.78 · MM 5h 0% · week 56%
+DS ¥12.87   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h
 ```
 
-- **DeepSeek** — the account balance of the API key, per currency.
-- **MiniMax** — the remaining percentage of the Token Plan's current 5-hour
-  window and its weekly window.
+- **DeepSeek** (`DS`) — the account balance of the API key, by currency.
+- **MiniMax** (`MM`) — the remaining percentage of each Token Plan window
+  (current 5-hour window and weekly window), with a countdown to the next
+  refresh (`↻1h3m` = 1 hour 3 minutes left in that window).
 
-It colours itself from how much is left, and hovering lists every figure with
-its reset time. Click it to refresh; it also refreshes every minute.
+Each readout carries **its own warning state**, so a spent MiniMax window never
+dims the DeepSeek number and vice versa:
 
-| Reading | Threshold | Colour |
+| Readout | Condition | Colour |
 |---|---|---|
-| DeepSeek balance | below 5 | amber |
-| DeepSeek balance | below 1 | red |
-| MiniMax window remaining | 20% or less | amber |
-| MiniMax window remaining | 0% | red |
+| DeepSeek balance | below 5 | amber, bold |
+| DeepSeek balance | below 1 | red, bold |
+| MiniMax window remaining | 20% or less | amber, bold |
+| MiniMax window remaining | 0% | red, bold |
+
+Hovering shows every figure with its exact reset moment; clicking forces a
+refresh, and the readout also refreshes once a minute. Countdowns update every
+30 seconds and hide themselves in narrow headers (≤720 px).
 
 ## Requirements
 
 - DSH 0.2.x with a Web profile (`dsh web`).
-- A DeepSeek API key for the balance, a MiniMax key for the quota. The MiniMax
-  key must be a Token Plan subscription key; pay-as-you-go keys have no windows
-  and are shown as a balance instead.
+- A DeepSeek API key for the balance and a MiniMax key for the quota. The
+  MiniMax key must be a **Token Plan** subscription key; a pay-as-you-go key has
+  no windows and is shown as a balance instead.
 
 ## Install
 
-1. Put this directory somewhere durable, for example `~/plugins/dsh-balance`.
-2. In DSH, open **Plugins** and add the local directory, or install it as a
-   bundle with the plugin manager pointing at the absolute path:
+### With an agent (recommended)
 
-   ```
-   plugin_manager install_bundle target=/home/<you>/plugins/dsh-balance
-   ```
+Inside a DSH session the agent installs this bundle with its `plugin_manager`
+tool — installing a bundle also installs the package and selects it in the
+profile:
 
-   Installation links the directory, so editing these files changes the plugin
-   without reinstalling.
-3. Add the credentials (see below), then reload the page.
+```
+plugin_manager action=install_bundle target=github:yansinan/dsh-balance
+```
 
-## Credentials
+Other accepted targets:
 
-The bundle reads the DSH credential store (`$DSH_HOME/.credentials.yaml`):
+| Target | When |
+|---|---|
+| `github:yansinan/dsh-balance` | straight from this repository |
+| `/absolute/path/to/dsh-balance` | a local checkout (linked, so edits are live) |
+| `dsh-balance-readout` | after it is published to npm |
+
+The agent can then confirm the row is live and see the readout in a session:
+
+```
+plugin_manager action=list_bundles            # the bundle appears as enabled
+dsh --profile web --dump-config | grep provider-balance
+```
+
+Without the `plugin_manager` tool, the same install is **Plugins → Add plugin**
+in the DSH UI: paste one of the targets above. Installing from a local directory
+links it, so editing the files changes the plugin without reinstalling.
+
+### By hand, with the CLI
+
+```sh
+# a checkout
+git clone https://github.com/yansinan/dsh-balance
+dsh plugin --profile web add /absolute/path/to/dsh-balance
+# then enable the bundle once in Plugins (or with plugin_manager set_bundle)
+```
+
+### Credentials
+
+Credentials are **user-owned**: the plugin never asks for them and never writes
+them. Put them in the DSH credential store (`$DSH_HOME/.credentials.yaml`):
 
 ```yaml
 refs:
@@ -58,20 +90,22 @@ refs:
   MINIMAX_API_KEY: sk-cp-...
 ```
 
-A MiniMax key belongs to exactly one platform. The bundle remembers the host
-that last answered and otherwise tries the international hosts before the
-Chinese ones, skipping a host that answers `invalid api key`.
+The credential store is read at request time and watched for edits, so a new
+value applies without a restart. A MiniMax key belongs to one platform only;
+the bundle remembers the host that last answered and otherwise tries the
+international hosts before the Chinese ones, skipping a host that answers
+`invalid api key`.
 
 ## How it works
 
-Two halves in one package:
+One package, two halves:
 
 - **Host** (`index.js`) — reads the credentials, queries the providers, caches
   the result for 60 seconds, and serves it on `/api/balance/snapshot`. The route
-  authorizes the request with DSH's own connection admission, so it needs the
+  authorizes the request with DSH's own connection admission, so it takes the
   same browser session cookie as the rest of the Web UI.
-- **Client** (`client.js`) — a small module that registers into the
-  `conversation.session.header.actions` slot and renders the pill.
+- **Client** (`client.js`) — a small module registering into the
+  `conversation.session.header.actions` slot, rendering the two readouts.
 
 | Provider | Endpoint |
 |---|---|
@@ -79,7 +113,33 @@ Two halves in one package:
 | MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` |
 | MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` |
 
-Credentials never reach the browser: the Client half only receives the numbers.
+## Security
+
+- **No credential is stored in this repository.** Every key lives in the DSH
+  credential store or the environment of the machine running DSH.
+- The browser **never receives a key**: the Host performs the provider requests
+  and sends only the numbers on `/api/balance/snapshot`.
+- Keys travel in the `Authorization` header, never in a URL, so they cannot end
+  up in access logs; errors are reported as a status code plus a short reason.
+- Audit a copy of this repository before installing from an unknown source:
+
+  ```sh
+  grep -rInE 'sk-[A-Za-z0-9_-]{16,}|api[_-]?key\s*[:=]\s*\S' . --exclude-dir=.git
+  ```
+
+  A clean checkout prints nothing.
+
+## Publishing (optional)
+
+The package is publishable as `dsh-balance-readout` (`publishConfig.access:
+public`, no `private` flag). After `npm login`:
+
+```sh
+npm publish
+```
+
+Then the install target becomes `dsh-balance-readout` for every DSH instance.
+Bump `version` in `package.json` before each publish.
 
 ## Limitations
 
@@ -87,9 +147,9 @@ Credentials never reach the browser: the Client half only receives the numbers.
   calendar-day window in that API.
 - MiniMax reports usage per model family; the readout shows the `general`
   family (text and image models). Video models are not shown.
-- The readout is a Web UI surface, so the headless profile shows nothing.
-- The thresholds are constants at the top of `client.js`
-  (`MONEY_WARN`, `MONEY_DANGER`, `PERCENT_WARN`).
+- The readout is a Web UI surface, so a headless profile shows nothing.
+- Thresholds are constants at the top of `client.js` (`MONEY_WARN`,
+  `MONEY_DANGER`, `PERCENT_WARN`).
 
 ## License
 
