@@ -28,10 +28,15 @@ dims the DeepSeek number and vice versa:
 | MiniMax window remaining | 20% or less | amber, bold |
 | MiniMax window remaining | 0% | red, bold |
 
+On a narrow header — a phone, under 720 px — the readout drops to one decimal
+and short labels, `¥12.1 · 5h0% · W56%`, without countdowns, arrows, or the
+refresh button; both readouts stay links. A header too narrow even for that
+truncates with an ellipsis instead of clipping a glyph.
+
 Each readout is a **link**: clicking it opens that provider's top-up page in a
 new tab. Hovering shows every figure with its exact reset moment, `⟳` forces a
 refresh, and the readout also refreshes once a minute. Countdowns update every
-30 seconds and hide themselves in narrow headers (≤720 px).
+30 seconds.
 
 ### Top-up shortcuts
 

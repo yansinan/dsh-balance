@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
         minimax: 'MiniMax 额度',
         session: '5h',
         weekly: '周',
+        weekShort: '周',
         unconfigured: '未配置密钥',
         failed: '查询失败',
         loading: '…',
@@ -37,6 +38,7 @@ window.__ModuleLoader__.load({
         minimax: 'MiniMax quota',
         session: '5h',
         weekly: 'week',
+        weekShort: 'W',
         unconfigured: 'no credential configured',
         failed: 'query failed',
         loading: '…',
@@ -69,9 +71,8 @@ window.__ModuleLoader__.load({
       [DANGER]: { color: 'var(--dsw-alias-state-error-primary, #dc2626)', background: 'rgb(220 38 38 / 14%)' },
     }
 
-    /** Keep the countdowns off narrow screens, where the header clips. */
-    const STYLE_ID = 'dsh-balance-readout-style'
-    const STYLE_TEXT = '@media (max-width: 720px) { .dsh-balance-countdown { display: none !important; } }'
+    /** Header width under which the compact tier is rendered. */
+    const COMPACT_WIDTH = 720
 
     /** Interface language, read from the document the plugin renders into. */
     const language = () => {
@@ -209,10 +210,10 @@ window.__ModuleLoader__.load({
      * @param link - `{ href, title }` for the top-up page, or an empty object.
      * @param children - the chip's content.
      */
-    const chip = (severity, key, link, children) => {
+    const chip = (severity, key, link, children, compact) => {
       const style = {
-        display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none',
-        padding: '2px 8px', borderRadius: 999,
+        display: 'inline-flex', alignItems: 'center', gap: compact ? 3 : 5, flex: 'none',
+        padding: compact ? '1px 5px' : '2px 8px', borderRadius: 999,
         background: LOOK[severity].background, color: LOOK[severity].color,
         fontWeight: severity === NORMAL ? 400 : 600, whiteSpace: 'nowrap',
         textDecoration: 'none',
@@ -226,7 +227,7 @@ window.__ModuleLoader__.load({
         title: link.title,
         'aria-label': link.title,
         style,
-      }, ...children, h('span', { key: 'arrow', style: { opacity: 0.55, fontSize: 11 } }, '↗'))
+      }, ...children, ...(compact ? [] : [h('span', { key: 'arrow', style: { opacity: 0.55, fontSize: 11 } }, '↗')]))
     }
 
     /** A chip title describing the top-up target it opens. */
@@ -246,12 +247,110 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** The header readout: one chip per provider. */
+    /** Money at one decimal place, for the compact tier. */
+    const shortMoney = (wallet) => {
+      const symbol = wallet.currency === 'CNY' ? '¥' : wallet.currency === 'USD' ? '$' : ''
+      const amount = Number(wallet.total)
+      const text = Number.isFinite(amount)
+        ? amount.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+        : wallet.total
+      return `${symbol}${text}`
+    }
+
+    /** One window as `5h0%` / `56%`, for the compact tier. */
+    const shortWindow = (label, entry) => {
+      const percent = remainingPercent(entry)
+      return percent === undefined ? undefined : `${label}${percent.toFixed(0)}%`
+    }
+
+    /**
+     * Build one tier's chips.
+     * @param text - labels of the current interface language.
+     * @param snapshot - the Host snapshot, or undefined while loading.
+     * @param error - the last request failure, or undefined.
+     * @param now - clock used for the countdowns.
+     * @param compact - render the compact tier (no countdowns, no arrows).
+     * @returns the chip elements.
+     */
+    const buildChips = (text, snapshot, error, now, compact) => {
+      const chips = []
+      if (error !== undefined) {
+        chips.push(chip(DANGER, 'error', {}, [h('span', null, error === 'unauthorized' ? text.unauthorized : text.failed)], compact))
+        return chips
+      }
+      if (snapshot === undefined) {
+        chips.push(chip(NORMAL, 'loading', {}, [h('span', { style: { opacity: 0.7 } }, text.loading)], compact))
+        return chips
+      }
+      const deepseek = snapshot.deepseek
+      const minimax = snapshot.minimax
+
+      // DeepSeek carries its own severity.
+      if (deepseek?.status === 'ok' && deepseek.wallets.length > 0) {
+        const wallet = deepseek.wallets[0]
+        const label = compact ? shortMoney(wallet) : `DS ${money(wallet)}`
+        chips.push(chip(moneySeverity(wallet), 'deepseek',
+          deepseek.topUpUrl === undefined ? {} : { href: deepseek.topUpUrl, title: linkTitle(text.deepseek, text) },
+          [h('span', null, label)], compact))
+      } else if (deepseek?.status === 'unconfigured') {
+        chips.push(chip(NORMAL, 'deepseek', {}, [h('span', { style: { opacity: 0.7 } }, compact ? '—' : 'DS —')], compact))
+      }
+
+      // MiniMax carries the worst of its two windows.
+      if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
+        const model = generalModel(minimax)
+        const session = model?.session
+        const weekly = model?.weekly
+        const severity = Math.max(percentSeverity(remainingPercent(session)), percentSeverity(remainingPercent(weekly)))
+        const parts = []
+        if (compact) {
+          const sessionText = shortWindow('5h', session)
+          const weeklyText = shortWindow(text.weekShort, weekly)
+          if (sessionText !== undefined) parts.push(h('span', { key: 'session' }, sessionText))
+          if (weeklyText !== undefined) parts.push(h('span', { key: 'weekly' }, weeklyText))
+        } else {
+          const sessionText = windowText(text.session, session, now)
+          const weeklyText = windowText(text.weekly, weekly, now)
+          if (sessionText !== undefined) parts.push(sessionText)
+          if (weeklyText !== undefined) parts.push(weeklyText)
+        }
+        if (parts.length > 0) {
+          const children = compact ? [] : [h('span', { key: 'label' }, 'MM')]
+          parts.forEach((part, index) => {
+            if (index > 0) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
+            children.push(part)
+          })
+          chips.push(chip(severity, 'minimax',
+            minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
+            children, compact))
+        }
+      } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
+        chips.push(chip(NORMAL, 'minimax',
+          minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
+          [h('span', null, `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`)], compact))
+      } else if (minimax?.status === 'unconfigured') {
+        chips.push(chip(NORMAL, 'minimax', {}, [h('span', { style: { opacity: 0.7 } }, compact ? '—' : 'MM —')], compact))
+      }
+      return chips
+    }
+
+    /** Interleave chips with separators. */
+    const withSeparators = (chips) => {
+      const out = []
+      chips.forEach((item, index) => {
+        if (index > 0) out.push(h('span', { key: `gap-${index}`, style: { opacity: 0.4 } }, '·'))
+        out.push(item)
+      })
+      return out
+    }
+
+    /** The header readout: one chip per provider, in a wide and a compact tier. */
     function BalancePill() {
       const [snapshot, setSnapshot] = useState(undefined)
       const [error, setError] = useState(undefined)
       const [busy, setBusy] = useState(false)
       const [now, setNow] = useState(() => Date.now())
+      const [compact, setCompact] = useState(() => window.innerWidth < COMPACT_WIDTH)
 
       const load = useCallback(async (force) => {
         setBusy(true)
@@ -279,6 +378,14 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
+        // The header width follows the viewport, rotation included.
+        const measure = () => { setCompact(window.innerWidth < COMPACT_WIDTH) }
+        measure()
+        window.addEventListener('resize', measure)
+        return () => { window.removeEventListener('resize', measure) }
+      }, [])
+
+      useEffect(() => {
         load(false)
         const fetchTimer = setInterval(() => { load(false) }, 60_000)
         // Countdowns move on their own between refresh requests.
@@ -290,60 +397,6 @@ window.__ModuleLoader__.load({
       }, [load])
 
       const text = language()
-      const deepseek = snapshot?.deepseek
-      const minimax = snapshot?.minimax
-      const chips = []
-
-      if (error !== undefined) {
-        chips.push(chip(DANGER, 'error', {}, [h('span', null, error === 'unauthorized' ? text.unauthorized : text.failed)]))
-      } else if (snapshot === undefined) {
-        chips.push(chip(NORMAL, 'loading', {}, [h('span', { style: { opacity: 0.7 } }, text.loading)]))
-      } else {
-        // DeepSeek carries its own severity.
-        if (deepseek?.status === 'ok' && deepseek.wallets.length > 0) {
-          const wallet = deepseek.wallets[0]
-          chips.push(chip(moneySeverity(wallet), 'deepseek',
-            deepseek.topUpUrl === undefined ? {} : { href: deepseek.topUpUrl, title: linkTitle(text.deepseek, text) },
-            [h('span', null, `DS ${money(wallet)}`)]))
-        } else if (deepseek?.status === 'unconfigured') {
-          chips.push(chip(NORMAL, 'deepseek', {}, [h('span', { style: { opacity: 0.7 } }, 'DS —')]))
-        }
-        // MiniMax carries the worst of its two windows.
-        if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
-          const model = generalModel(minimax)
-          const session = model?.session
-          const weekly = model?.weekly
-          const severity = Math.max(percentSeverity(remainingPercent(session)), percentSeverity(remainingPercent(weekly)))
-          const parts = []
-          const sessionText = windowText(text.session, session, now)
-          const weeklyText = windowText(text.weekly, weekly, now)
-          if (sessionText !== undefined) parts.push(sessionText)
-          if (weeklyText !== undefined) parts.push(weeklyText)
-          if (parts.length > 0) {
-            const children = [h('span', { key: 'label' }, 'MM')]
-            parts.forEach((part, index) => {
-              if (index > 0) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
-              children.push(part)
-            })
-            chips.push(chip(severity, 'minimax',
-              minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
-              children))
-          }
-        } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
-          chips.push(chip(NORMAL, 'minimax',
-            minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
-            [h('span', null, `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`)]))
-        } else if (minimax?.status === 'unconfigured') {
-          chips.push(chip(NORMAL, 'minimax', {}, [h('span', { style: { opacity: 0.7 } }, 'MM —')]))
-        }
-      }
-
-      const children = []
-      chips.forEach((item, index) => {
-        if (index > 0) children.push(h('span', { key: `gap-${index}`, style: { opacity: 0.4 } }, '·'))
-        children.push(item)
-      })
-
       const refresh = h('button', {
         key: 'refresh',
         type: 'button',
@@ -360,29 +413,25 @@ window.__ModuleLoader__.load({
         },
       }, '⟳')
 
+      const chips = buildChips(text, snapshot, error, now, compact)
+
       return h('div', {
         title: describe(snapshot, text, now),
         'aria-label': `${text.deepseek} / ${text.minimax}`,
         style: {
-          display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none',
+          display: 'inline-flex', alignItems: 'center', gap: compact ? 3 : 6,
+          flex: '0 1 auto', minWidth: 0, maxWidth: '100%',
+          // A header too narrow for even the compact tier truncates instead of clipping mid-glyph.
+          overflow: 'hidden', textOverflow: 'ellipsis',
           padding: 0, margin: '0 2px', color: 'inherit',
           font: 'inherit', fontSize: 12, lineHeight: '20px', whiteSpace: 'nowrap',
         },
-      }, ...children, refresh)
+      }, ...withSeparators(chips), ...(compact ? [] : [refresh]))
     }
 
     return {
       inject: ['slots'],
       apply(ctx) {
-        // Countdowns hide themselves on narrow headers without re-rendering.
-        ctx.effect(() => {
-          if (document.getElementById(STYLE_ID) !== null) return () => {}
-          const style = document.createElement('style')
-          style.id = STYLE_ID
-          style.textContent = STYLE_TEXT
-          document.head.append(style)
-          return () => { style.remove() }
-        }, 'dsh-balance-readout: style')
         // The Session header row next to the title: the main-surface readout.
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
           name: 'conversation.session.header.actions',

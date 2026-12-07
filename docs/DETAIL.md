@@ -14,6 +14,10 @@ DS ¥13.95 ↗   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h ↗   ⟳
 - **MiniMax** — the remaining percentage of each Token Plan window, followed by
   a countdown to that window's next refresh.
 
+On a narrow header (under 720 px) the readout switches to a compact form —
+one decimal, short labels, no countdowns or arrows — and truncates with an
+ellipsis rather than clipping a glyph when even that does not fit.
+
 Each readout carries its own warning state and links to that provider's top-up
 page (DeepSeek: `platform.deepseek.com/top_up`; MiniMax: the console plan page of
 the platform that answered). Hovering lists every figure with its exact reset
