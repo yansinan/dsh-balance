@@ -33,6 +33,12 @@ countdowns tick every 30 seconds.
 | MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` with the subscription key |
 | MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` with the API key |
 
+Each provider is read locally first and through a LiteLLM gateway second: when
+no local key is configured (or the direct call fails), the Host asks
+`{gateway}/quota/minimax` and `{gateway}/balance/deepseek`. The gateway defaults
+to `http://serverhome.tail2e6efb.ts.net/litellm/hermes` and can be changed with
+`DSH_BALANCE_GATEWAY`; the tooltip marks such values with `(gateway)`.
+
 The Host half of this bundle owns the credentials and performs the requests;
 the browser only receives the resulting numbers through `/api/balance/snapshot`,
 authorized by the same browser session cookie the rest of the Web UI uses. Keys

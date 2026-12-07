@@ -124,11 +124,51 @@ One package, two halves:
 - **Client** (`client.js`) — a small module registering into the
   `conversation.session.header.actions` slot, rendering the two readouts.
 
-| Provider | Endpoint |
-|---|---|
-| DeepSeek | `GET https://api.deepseek.com/user/balance` |
-| MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` |
-| MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` |
+Each provider is read **locally first, through the gateway second**:
+
+1. **Local credential** — the provider API is queried directly.
+2. **LiteLLM gateway** — when no local key is configured or the direct call
+   fails, the Host asks a gateway that holds its own key:
+   `GET {gateway}/quota/minimax` and `GET {gateway}/balance/deepseek`.
+
+The default gateway is `http://serverhome.tail2e6efb.ts.net/litellm/hermes`;
+set `DSH_BALANCE_GATEWAY` in the DSH environment to use another one. The tooltip
+marks gateway-sourced values with `(gateway)`.
+
+| Provider | Direct endpoint | Gateway route |
+|---|---|---|
+| DeepSeek | `GET https://api.deepseek.com/user/balance` | `GET {gateway}/balance/deepseek` |
+| MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
+| MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` | — |
+
+### Gateway fallback setup
+
+The gateway is a LiteLLM proxy whose `config.yaml` declares two pass-through
+routes (keyless inside the tailnet, `auth: false`):
+
+```yaml
+general_settings:
+  pass_through_endpoints:
+    - path: "/quota/minimax"
+      target: "https://www.minimaxi.com/v1/token_plan/remains"
+      methods: ["GET"]
+      timeout: 15
+      auth: false
+      headers:
+        Authorization: "Bearer os.environ/MINIMAX_API_KEY"
+        accept: application/json
+    - path: "/balance/deepseek"
+      target: "https://api.deepseek.com/user/balance"
+      methods: ["GET"]
+      timeout: 15
+      auth: false
+      headers:
+        Authorization: "Bearer os.environ/DEEPSEEK_API_KEY"
+        accept: application/json
+```
+
+With that in place a host needs **no provider key at all**: the local read fails
+or is skipped, and the gateway answers.
 
 ## Security
 

@@ -114,50 +114,133 @@ function windowOf(entry, prefix) {
   }
 }
 
-/** Read the DeepSeek balance for the configured API key. */
-async function deepseekBalance(ctx) {
-  const key = await firstKey(ctx, DEEPSEEK_KEY_REFS)
-  if (key === undefined) return { status: 'unconfigured', reason: 'missing-credential' }
+/** LiteLLM gateway that can answer both providers when a local key is absent. */
+const GATEWAY_BASE = (process.env.DSH_BALANCE_GATEWAY
+  ?? 'http://serverhome.tail2e6efb.ts.net/litellm/hermes').replace(/\/+$/, '')
+
+/** Provider route on that gateway (nginx strips the prefix before LiteLLM sees it). */
+const GATEWAY_MINIMAX_PATH = '/quota/minimax'
+const GATEWAY_DEEPSEEK_PATH = '/balance/deepseek'
+
+/** Read one JSON document from the gateway. */
+async function fetchGatewayJson(path) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   try {
-    const { status, body } = await fetchJson(DEEPSEEK_BALANCE_URL, key.value)
-    if (status !== 200 || body === undefined) return { status: 'failed', reason: `http-${status}` }
-    const infos = Array.isArray(body.balance_infos) ? body.balance_infos : []
-    if (infos.length === 0) return { status: 'failed', reason: 'no-balance' }
-    return {
-      status: 'ok',
-      available: body.is_available !== false,
-      topUpUrl: DEEPSEEK_TOP_UP_URL,
-      wallets: infos.map(info => ({
-        currency: String(info.currency ?? ''),
-        total: String(info.total_balance ?? '0'),
-        granted: String(info.granted_balance ?? '0'),
-        toppedUp: String(info.topped_up_balance ?? '0'),
-      })),
+    const response = await fetch(`${GATEWAY_BASE}${path}`, {
+      signal: controller.signal,
+      headers: { accept: 'application/json' },
+    })
+    const text = await response.text()
+    let body
+    try {
+      body = JSON.parse(text)
+    } catch {
+      body = undefined
     }
-  } catch (error) {
-    return { status: 'failed', reason: String(error?.message ?? error) }
+    return { status: response.status, body }
+  } finally {
+    clearTimeout(timer)
   }
 }
 
-/** Read the MiniMax Token Plan windows, or the pay-as-you-go balance. */
-async function minimaxQuota(ctx) {
-  const key = await firstKey(ctx, MINIMAX_KEY_REFS)
-  if (key === undefined) return { status: 'unconfigured', reason: 'missing-credential' }
+/** DeepSeek balance payload in the shape the Client renders, from either source. */
+function parseDeepseek(body) {
+  const infos = Array.isArray(body?.balance_infos) ? body.balance_infos : []
+  if (infos.length === 0) return undefined
+  return {
+    status: 'ok',
+    available: body.is_available !== false,
+    topUpUrl: DEEPSEEK_TOP_UP_URL,
+    wallets: infos.map(info => ({
+      currency: String(info.currency ?? ''),
+      total: String(info.total_balance ?? '0'),
+      granted: String(info.granted_balance ?? '0'),
+      toppedUp: String(info.topped_up_balance ?? '0'),
+    })),
+  }
+}
+
+/** MiniMax Token Plan payload in the shape the Client renders, from either source. */
+function parseMinimaxTokenPlan(body, planUrl) {
+  const models = Array.isArray(body?.model_remains) ? body.model_remains : []
+  if (models.length === 0) return undefined
+  return {
+    status: 'ok',
+    kind: 'token-plan',
+    topUpUrl: planUrl,
+    models: models.map(entry => ({
+      model: String(entry.model_name ?? ''),
+      session: windowOf(entry, 'current_interval_'),
+      weekly: windowOf(entry, 'current_weekly_'),
+    })),
+  }
+}
+
+/** MiniMax pay-as-you-go balance payload in the shape the Client renders. */
+function parseMinimaxBalance(body, planUrl) {
+  const envelope = body?.base_resp
+  if (envelope !== undefined && Number(envelope?.status_code ?? 0) !== 0) return undefined
+  const data = body?.data ?? body
+  const available = data?.available_amount ?? body?.available_amount
+  if (typeof available !== 'number') return undefined
+  return {
+    status: 'ok', kind: 'balance',
+    topUpUrl: planUrl,
+    available, currency: String(data?.currency ?? 'USD'),
+  }
+}
+
+/** Mask a credential failure so the Client never echoes key material. */
+function describeFailure(error) {
+  const message = String(error?.message ?? error ?? 'failed')
+  return message.replace(/Bearer\s+\S+/gi, 'Bearer ***')
+}
+
+/** Read the DeepSeek balance: the local credential first, the gateway second. */
+async function deepseekBalance(ctx) {
+  const reasons = []
+  const key = await firstKey(ctx, DEEPSEEK_KEY_REFS)
+  if (key === undefined) {
+    reasons.push('local:missing-credential')
+  } else {
+    try {
+      const { status, body } = await fetchJson(DEEPSEEK_BALANCE_URL, key.value)
+      const parsed = status === 200 ? parseDeepseek(body) : undefined
+      if (parsed !== undefined) return { ...parsed, source: 'local' }
+      reasons.push(`local:http-${status}`)
+    } catch (error) {
+      reasons.push(`local:${describeFailure(error)}`)
+    }
+  }
+  // The gateway holds its own key, so a host without one still shows the balance.
+  try {
+    const { status, body } = await fetchGatewayJson(GATEWAY_DEEPSEEK_PATH)
+    const parsed = status === 200 ? parseDeepseek(body) : undefined
+    if (parsed !== undefined) return { ...parsed, source: 'gateway' }
+    reasons.push(`gateway:http-${status}`)
+  } catch (error) {
+    reasons.push(`gateway:${describeFailure(error)}`)
+  }
+  return { status: 'failed', reason: reasons.join(' ') }
+}
+
+/** MiniMax quota through the provider hosts with a local key. */
+async function minimaxViaProviders(keyValue) {
   let lastReason = 'no-data'
   for (const host of orderedHosts()) {
     let result
     try {
-      result = await fetchJson(`${host}${MINIMAX_QUOTA_PATH}`, key.value)
+      result = await fetchJson(`${host}${MINIMAX_QUOTA_PATH}`, keyValue)
     } catch (error) {
-      lastReason = String(error?.message ?? error)
+      lastReason = describeFailure(error)
       continue
     }
     if (result.status === 404) {
       lastReason = 'host-not-found'
       continue
     }
-    const body = result.body
-    const envelope = body?.base_resp
+    const envelope = result.body?.base_resp
     const code = Number(envelope?.status_code ?? 0)
     const message = String(envelope?.status_msg ?? '').toLowerCase()
     if (code === 2049 || message.includes('invalid api key')) {
@@ -165,45 +248,53 @@ async function minimaxQuota(ctx) {
       lastReason = 'wrong-platform'
       continue
     }
-    if (code !== 0) return { status: 'failed', reason: String(envelope?.status_msg ?? `status-${code}`) }
-    const models = Array.isArray(body?.model_remains) ? body.model_remains : []
-    if (models.length === 0) return { status: 'failed', reason: 'no-data' }
-    preferredHost = host
-    return {
-      status: 'ok',
-      host,
-      kind: 'token-plan',
-      topUpUrl: planUrlForHost(host),
-      models: models.map(entry => ({
-        model: String(entry.model_name ?? ''),
-        session: windowOf(entry, 'current_interval_'),
-        weekly: windowOf(entry, 'current_weekly_'),
-      })),
+    if (code !== 0) return { reason: String(envelope?.status_msg ?? `status-${code}`) }
+    const parsed = parseMinimaxTokenPlan(result.body, planUrlForHost(host))
+    if (parsed !== undefined) {
+      preferredHost = host
+      return { result: { ...parsed, host } }
     }
+    lastReason = 'no-data'
   }
   // A pay-as-you-go key has no Token Plan window; it has a balance instead.
   for (const host of orderedHosts()) {
     let result
     try {
-      result = await fetchJson(`${host}${MINIMAX_BALANCE_PATH}`, key.value)
+      result = await fetchJson(`${host}${MINIMAX_BALANCE_PATH}`, keyValue)
     } catch {
       continue
     }
-    if (result.status !== 200 || result.body === undefined) continue
-    const body = result.body
-    const envelope = body?.base_resp
-    if (envelope !== undefined && Number(envelope?.status_code ?? 0) !== 0) continue
-    const data = body?.data ?? body
-    const available = data?.available_amount ?? body?.available_amount
-    if (typeof available !== 'number') continue
-    preferredHost = host
-    return {
-      status: 'ok', host, kind: 'balance',
-      topUpUrl: planUrlForHost(host),
-      available, currency: String(data?.currency ?? 'USD'),
+    if (result.status !== 200) continue
+    const parsed = parseMinimaxBalance(result.body, planUrlForHost(host))
+    if (parsed !== undefined) {
+      preferredHost = host
+      return { result: { ...parsed, host } }
     }
   }
-  return { status: 'failed', reason: lastReason }
+  return { reason: lastReason }
+}
+
+/** Read the MiniMax quota: the local credential first, the gateway second. */
+async function minimaxQuota(ctx) {
+  const reasons = []
+  const key = await firstKey(ctx, MINIMAX_KEY_REFS)
+  if (key === undefined) {
+    reasons.push('local:missing-credential')
+  } else {
+    const local = await minimaxViaProviders(key.value)
+    if (local.result !== undefined) return { ...local.result, source: 'local' }
+    reasons.push(`local:${local.reason}`)
+  }
+  // The gateway's key belongs to one platform; its plan page is the Chinese one here.
+  try {
+    const { status, body } = await fetchGatewayJson(GATEWAY_MINIMAX_PATH)
+    const parsed = status === 200 ? parseMinimaxTokenPlan(body, MINIMAX_PLAN_URL) : undefined
+    if (parsed !== undefined) return { ...parsed, source: 'gateway' }
+    reasons.push(`gateway:http-${status}`)
+  } catch (error) {
+    reasons.push(`gateway:${describeFailure(error)}`)
+  }
+  return { status: 'failed', reason: reasons.join(' ') }
 }
 
 /** Host half of the bundle. */

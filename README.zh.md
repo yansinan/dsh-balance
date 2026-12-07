@@ -108,11 +108,48 @@ refs:
 - **Client**（`client.js`）—— 一个很小的模块，注册进 `conversation.session.header.actions` 槽位，
   渲染那两块读数。
 
-| 提供方 | 接口 |
-|---|---|
-| DeepSeek | `GET https://api.deepseek.com/user/balance` |
-| MiniMax（Token Plan） | `GET {host}/v1/token_plan/remains` |
-| MiniMax（按量付费） | `GET {host}/account/query_balance` |
+每个提供方都是**本地优先、网关兜底**：
+
+1. **本地凭据** —— 直连提供方接口。
+2. **LiteLLM 网关** —— 本机没有 key 或直连失败时，改问持有 key 的网关：
+   `GET {gateway}/quota/minimax`、`GET {gateway}/balance/deepseek`。
+
+网关默认 `http://serverhome.tail2e6efb.ts.net/litellm/hermes`，可用 DSH 环境变量
+`DSH_BALANCE_GATEWAY` 覆盖。走网关取到的值会在悬停提示里标 `(gateway)`。
+
+| 提供方 | 直连接口 | 网关路由 |
+|---|---|---|
+| DeepSeek | `GET https://api.deepseek.com/user/balance` | `GET {gateway}/balance/deepseek` |
+| MiniMax（Token Plan） | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
+| MiniMax（按量付费） | `GET {host}/account/query_balance` | — |
+
+### 网关兜底怎么配
+
+网关是一台 LiteLLM proxy，在 `config.yaml` 里声明两条 pass-through 路由
+（tailnet 内免 key，`auth: false`）：
+
+```yaml
+general_settings:
+  pass_through_endpoints:
+    - path: "/quota/minimax"
+      target: "https://www.minimaxi.com/v1/token_plan/remains"
+      methods: ["GET"]
+      timeout: 15
+      auth: false
+      headers:
+        Authorization: "Bearer os.environ/MINIMAX_API_KEY"
+        accept: application/json
+    - path: "/balance/deepseek"
+      target: "https://api.deepseek.com/user/balance"
+      methods: ["GET"]
+      timeout: 15
+      auth: false
+      headers:
+        Authorization: "Bearer os.environ/DEEPSEEK_API_KEY"
+        accept: application/json
+```
+
+配好之后，主机上**一把提供方 key 都不需要**：本地读不到就走网关。
 
 ## 安全
 

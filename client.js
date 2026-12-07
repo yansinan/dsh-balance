@@ -167,6 +167,9 @@ window.__ModuleLoader__.load({
       return `${text.minimax} · ${label}: ${percent.toFixed(0)}%${when}${mark}`
     }
 
+    /** Marker appended to a tooltip line that came from the fallback gateway. */
+    const via = (provider) => provider?.source === 'gateway' ? ' (gateway)' : ''
+
     /** Tooltip text describing both providers in full. */
     const describe = (snapshot, text, now) => {
       if (snapshot === undefined) return `${text.deepseek} / ${text.minimax}: ${text.loading}`
@@ -176,7 +179,7 @@ window.__ModuleLoader__.load({
         for (const wallet of deepseek.wallets) {
           const severity = moneySeverity(wallet)
           const mark = severity === DANGER ? ` (${text.exhausted})` : severity === WARN ? ` (${text.low})` : ''
-          lines.push(`${text.deepseek} · ${wallet.currency}: ${money(wallet)}${mark}`)
+          lines.push(`${text.deepseek} · ${wallet.currency}: ${money(wallet)}${mark}${via(deepseek)}`)
         }
       } else if (deepseek?.status === 'unconfigured') {
         lines.push(`${text.deepseek}: ${text.unconfigured}`)
@@ -189,11 +192,11 @@ window.__ModuleLoader__.load({
         if (model !== undefined) {
           for (const [label, entry] of [[text.session, model.session], [text.weekly, model.weekly]]) {
             const line = windowLine(label, entry, text, now)
-            if (line !== undefined) lines.push(line)
+            if (line !== undefined) lines.push(`${line}${via(minimax)}`)
           }
         }
       } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
-        lines.push(`${text.minimax}: ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`)
+        lines.push(`${text.minimax}: ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}${via(minimax)}`)
       } else if (minimax?.status === 'unconfigured') {
         lines.push(`${text.minimax}: ${text.unconfigured}`)
       } else {
