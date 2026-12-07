@@ -10,7 +10,7 @@ DeepSeek balance and MiniMax Token Plan quota, right in the chat header of the
 Two independent readouts sit next to the Session title:
 
 ```
-DS ¥12.87   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h
+DS ¥12.87 ↗   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h ↗   ⟳
 ```
 
 - **DeepSeek** (`DS`) — the account balance of the API key, by currency.
@@ -28,9 +28,20 @@ dims the DeepSeek number and vice versa:
 | MiniMax window remaining | 20% or less | amber, bold |
 | MiniMax window remaining | 0% | red, bold |
 
-Hovering shows every figure with its exact reset moment; clicking forces a
+Each readout is a **link**: clicking it opens that provider's top-up page in a
+new tab. Hovering shows every figure with its exact reset moment, `⟳` forces a
 refresh, and the readout also refreshes once a minute. Countdowns update every
 30 seconds and hide themselves in narrow headers (≤720 px).
+
+### Top-up shortcuts
+
+| Readout | Opens |
+|---|---|
+| `DS …` | `https://platform.deepseek.com/top_up` |
+| `MM …` | the MiniMax console plan page — `https://platform.minimaxi.com/console/plan` for the Chinese platform, `https://platform.minimax.io/console/plan` for the international one |
+
+The Host reports both URLs in the snapshot, so the Client hardcodes no platform
+domain and follows whichever platform answered the quota query.
 
 ## Requirements
 

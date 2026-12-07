@@ -7,16 +7,18 @@ Shows what the configured providers have left, in the chat header of the Web UI.
 Two independent readouts in the Session header row, next to the Session title:
 
 ```
-DS ¥13.95   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h
+DS ¥13.95 ↗   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h ↗   ⟳
 ```
 
 - **DeepSeek** — the account balance of the DeepSeek API key.
 - **MiniMax** — the remaining percentage of each Token Plan window, followed by
   a countdown to that window's next refresh.
 
-Each readout carries its own warning state. Hovering lists every figure with its
-exact reset moment; clicking forces a refresh. The readout also refreshes every
-minute, and the countdowns tick every 30 seconds.
+Each readout carries its own warning state and links to that provider's top-up
+page (DeepSeek: `platform.deepseek.com/top_up`; MiniMax: the console plan page of
+the platform that answered). Hovering lists every figure with its exact reset
+moment, `⟳` forces a refresh, the readout also refreshes every minute, and the
+countdowns tick every 30 seconds.
 
 ## Where the numbers come from
 

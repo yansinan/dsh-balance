@@ -34,6 +34,13 @@ const MINIMAX_HOSTS = [
 /** Host that last answered for the configured key, tried first afterwards. */
 let preferredHost
 
+/** DeepSeek's Platform top-up page. */
+const DEEPSEEK_TOP_UP_URL = 'https://platform.deepseek.com/top_up'
+
+/** MiniMax console page that manages the plan (upgrade, renewal, top-up). */
+const MINIMAX_PLAN_URL = 'https://platform.minimaxi.com/console/plan'
+const MINIMAX_PLAN_URL_GLOBAL = 'https://platform.minimax.io/console/plan'
+
 /** Credential references that may hold the DeepSeek API key. */
 const DEEPSEEK_KEY_REFS = ['DEEPSEEK_API_KEY']
 
@@ -45,6 +52,11 @@ const CACHE_MS = 60_000
 
 /** Per-request deadline for one provider call. */
 const REQUEST_TIMEOUT_MS = 15_000
+
+/** The console plan page matching the MiniMax platform the key belongs to. */
+function planUrlForHost(host) {
+  return host.includes('minimaxi.com') ? MINIMAX_PLAN_URL : MINIMAX_PLAN_URL_GLOBAL
+}
 
 /** MiniMax hosts in probe order, with the last known-good host first. */
 function orderedHosts() {
@@ -114,6 +126,7 @@ async function deepseekBalance(ctx) {
     return {
       status: 'ok',
       available: body.is_available !== false,
+      topUpUrl: DEEPSEEK_TOP_UP_URL,
       wallets: infos.map(info => ({
         currency: String(info.currency ?? ''),
         total: String(info.total_balance ?? '0'),
@@ -160,6 +173,7 @@ async function minimaxQuota(ctx) {
       status: 'ok',
       host,
       kind: 'token-plan',
+      topUpUrl: planUrlForHost(host),
       models: models.map(entry => ({
         model: String(entry.model_name ?? ''),
         session: windowOf(entry, 'current_interval_'),
@@ -183,7 +197,11 @@ async function minimaxQuota(ctx) {
     const available = data?.available_amount ?? body?.available_amount
     if (typeof available !== 'number') continue
     preferredHost = host
-    return { status: 'ok', host, kind: 'balance', available, currency: String(data?.currency ?? 'USD') }
+    return {
+      status: 'ok', host, kind: 'balance',
+      topUpUrl: planUrlForHost(host),
+      available, currency: String(data?.currency ?? 'USD'),
+    }
   }
   return { status: 'failed', reason: lastReason }
 }

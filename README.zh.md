@@ -10,7 +10,7 @@ DeepSeek 余额与 MiniMax Token Plan 额度。
 会话标题旁边是两块**互相独立**的读数：
 
 ```
-DS ¥12.87   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h
+DS ¥12.87 ↗   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h ↗   ⟳
 ```
 
 - **DeepSeek**（`DS`）—— 这个 API Key 的账户余额（按币种）。
@@ -26,8 +26,18 @@ DS ¥12.87   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h
 | MiniMax 窗口剩余 | ≤ 20% | 琥珀色加粗 |
 | MiniMax 窗口剩余 | 0% | 红色加粗 |
 
-悬停可看到每项的精确重置时刻；点一下强制刷新，平时每分钟自刷新一次。倒计时每 30 秒走一次，
-窄屏（≤720px）时自动隐藏，避免把标题行挤坏。
+每块读数都是一个**链接**：点它会在新标签页打开对应平台的充值页。悬停可看到每项的精确重置时刻，
+`⟳` 按钮强制刷新，平时每分钟自刷新一次。倒计时每 30 秒走一次，窄屏（≤720px）时自动隐藏，
+避免把标题行挤坏。
+
+### 充值快捷入口
+
+| 读数 | 打开 |
+|---|---|
+| `DS …` | `https://platform.deepseek.com/top_up` |
+| `MM …` | MiniMax 控制台套餐页 —— 国内平台 `https://platform.minimaxi.com/console/plan`，国际平台 `https://platform.minimax.io/console/plan` |
+
+两个链接都由 Host 端随快照一起返回，Client 不硬编码平台域名，跟着实际应答的那个平台走。
 
 ## 前置要求
 

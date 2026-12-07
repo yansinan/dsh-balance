@@ -27,6 +27,8 @@ window.__ModuleLoader__.load({
         unauthorized: '需要登录',
         reset: '重置',
         resetsIn: '后重置',
+        topUp: '打开充值页',
+        refresh: '刷新',
         exhausted: '已用尽',
         low: '偏低',
       },
@@ -41,6 +43,8 @@ window.__ModuleLoader__.load({
         unauthorized: 'sign-in required',
         reset: 'resets',
         resetsIn: 'to reset',
+        topUp: 'Open top-up page',
+        refresh: 'Refresh',
         exhausted: 'used up',
         low: 'low',
       },
@@ -197,16 +201,36 @@ window.__ModuleLoader__.load({
       return lines.join('\n')
     }
 
-    /** A chip: one provider's readout with its own colour and tint. */
-    const chip = (severity, key, children) => h('span', {
-      key,
-      style: {
+    /**
+     * One chip: a provider readout with its own colour and tint, and a link to
+     * that provider's top-up page when the Host reported one.
+     * @param severity - warn state of this readout alone.
+     * @param key - React key.
+     * @param link - `{ href, title }` for the top-up page, or an empty object.
+     * @param children - the chip's content.
+     */
+    const chip = (severity, key, link, children) => {
+      const style = {
         display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none',
         padding: '2px 8px', borderRadius: 999,
         background: LOOK[severity].background, color: LOOK[severity].color,
         fontWeight: severity === NORMAL ? 400 : 600, whiteSpace: 'nowrap',
-      },
-    }, ...children)
+        textDecoration: 'none',
+      }
+      if (link.href === undefined) return h('span', { key, style }, ...children)
+      return h('a', {
+        key,
+        href: link.href,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        title: link.title,
+        'aria-label': link.title,
+        style,
+      }, ...children, h('span', { key: 'arrow', style: { opacity: 0.55, fontSize: 11 } }, '↗'))
+    }
+
+    /** A chip title describing the top-up target it opens. */
+    const linkTitle = (label, text) => `${text.topUp}: ${label}`
 
     /** One window's text inside the MiniMax chip: `5h 0% ↻1h20m`. */
     const windowText = (label, entry, now) => {
@@ -271,16 +295,18 @@ window.__ModuleLoader__.load({
       const chips = []
 
       if (error !== undefined) {
-        chips.push(chip(DANGER, 'error', [h('span', null, error === 'unauthorized' ? text.unauthorized : text.failed)]))
+        chips.push(chip(DANGER, 'error', {}, [h('span', null, error === 'unauthorized' ? text.unauthorized : text.failed)]))
       } else if (snapshot === undefined) {
-        chips.push(chip(NORMAL, 'loading', [h('span', { style: { opacity: 0.7 } }, text.loading)]))
+        chips.push(chip(NORMAL, 'loading', {}, [h('span', { style: { opacity: 0.7 } }, text.loading)]))
       } else {
         // DeepSeek carries its own severity.
         if (deepseek?.status === 'ok' && deepseek.wallets.length > 0) {
           const wallet = deepseek.wallets[0]
-          chips.push(chip(moneySeverity(wallet), 'deepseek', [h('span', null, `DS ${money(wallet)}`)]))
+          chips.push(chip(moneySeverity(wallet), 'deepseek',
+            deepseek.topUpUrl === undefined ? {} : { href: deepseek.topUpUrl, title: linkTitle(text.deepseek, text) },
+            [h('span', null, `DS ${money(wallet)}`)]))
         } else if (deepseek?.status === 'unconfigured') {
-          chips.push(chip(NORMAL, 'deepseek', [h('span', { style: { opacity: 0.7 } }, 'DS —')]))
+          chips.push(chip(NORMAL, 'deepseek', {}, [h('span', { style: { opacity: 0.7 } }, 'DS —')]))
         }
         // MiniMax carries the worst of its two windows.
         if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
@@ -299,14 +325,16 @@ window.__ModuleLoader__.load({
               if (index > 0) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
               children.push(part)
             })
-            chips.push(chip(severity, 'minimax', children))
+            chips.push(chip(severity, 'minimax',
+              minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
+              children))
           }
         } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
-          chips.push(chip(NORMAL, 'minimax', [
-            h('span', null, `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`),
-          ]))
+          chips.push(chip(NORMAL, 'minimax',
+            minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
+            [h('span', null, `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`)]))
         } else if (minimax?.status === 'unconfigured') {
-          chips.push(chip(NORMAL, 'minimax', [h('span', { style: { opacity: 0.7 } }, 'MM —')]))
+          chips.push(chip(NORMAL, 'minimax', {}, [h('span', { style: { opacity: 0.7 } }, 'MM —')]))
         }
       }
 
@@ -316,20 +344,31 @@ window.__ModuleLoader__.load({
         children.push(item)
       })
 
-      return h('button', {
+      const refresh = h('button', {
+        key: 'refresh',
         type: 'button',
         onClick: () => { load(true) },
         disabled: busy,
+        title: text.refresh,
+        'aria-label': text.refresh,
+        style: {
+          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+          width: 20, height: 20, padding: 0, margin: 0, border: 0, borderRadius: 999,
+          background: 'transparent', color: 'var(--dsw-alias-label-tertiary, #9aa1a9)',
+          font: 'inherit', fontSize: 12, lineHeight: '20px',
+          cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.5 : 1,
+        },
+      }, '⟳')
+
+      return h('div', {
         title: describe(snapshot, text, now),
         'aria-label': `${text.deepseek} / ${text.minimax}`,
         style: {
           display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none',
-          padding: 0, margin: '0 2px', border: 0, borderRadius: 999,
-          background: 'transparent', color: 'inherit',
-          font: 'inherit', fontSize: 12, lineHeight: '20px', cursor: busy ? 'wait' : 'pointer',
-          opacity: busy ? 0.6 : 1, whiteSpace: 'nowrap',
+          padding: 0, margin: '0 2px', color: 'inherit',
+          font: 'inherit', fontSize: 12, lineHeight: '20px', whiteSpace: 'nowrap',
         },
-      }, ...children)
+      }, ...children, refresh)
     }
 
     return {
