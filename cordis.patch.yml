@@ -1,0 +1,5 @@
+# Bundle patch: inserts the Host row that serves the balance snapshot.
+# The Client half of this package registers the settings row; no rows of its own.
+- insert:
+    - id: provider-balance
+      name: '@local/dsh-balance'

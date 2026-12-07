@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Balance and quota",
+    "description": "Shows the DeepSeek API balance and the MiniMax Token Plan quota (current 5-hour window and weekly window) in the chat header.",
+    "detail": "docs/DETAIL.md"
+  }
+}
