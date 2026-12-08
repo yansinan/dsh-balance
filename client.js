@@ -184,7 +184,7 @@ window.__ModuleLoader__.load({
       } else if (deepseek?.status === 'unconfigured') {
         lines.push(`${text.deepseek}: ${text.unconfigured}`)
       } else {
-        lines.push(`${text.deepseek}: ${text.failed}`)
+        lines.push(`${text.deepseek}: ${text.failed}${deepseek?.reason === undefined ? '' : ` — ${deepseek.reason}`}`)
       }
       const minimax = snapshot.minimax
       if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
@@ -200,7 +200,7 @@ window.__ModuleLoader__.load({
       } else if (minimax?.status === 'unconfigured') {
         lines.push(`${text.minimax}: ${text.unconfigured}`)
       } else {
-        lines.push(`${text.minimax}: ${text.failed}`)
+        lines.push(`${text.minimax}: ${text.failed}${minimax?.reason === undefined ? '' : ` — ${minimax.reason}`}`)
       }
       return lines.join('\n')
     }
@@ -299,6 +299,9 @@ window.__ModuleLoader__.load({
           [h('span', null, label)], compact))
       } else if (deepseek?.status === 'unconfigured') {
         chips.push(chip(NORMAL, 'deepseek', {}, [h('span', { style: { opacity: 0.7 } }, compact ? '—' : 'DS —')], compact))
+      } else if (deepseek?.status === 'failed') {
+        // A failed read stays on screen and carries its reason in the tooltip.
+        chips.push(chip(DANGER, 'deepseek', {}, [h('span', null, compact ? '—' : 'DS ✕')], compact))
       }
 
       // MiniMax carries the worst of its two windows.
@@ -335,6 +338,8 @@ window.__ModuleLoader__.load({
           [h('span', null, `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`)], compact))
       } else if (minimax?.status === 'unconfigured') {
         chips.push(chip(NORMAL, 'minimax', {}, [h('span', { style: { opacity: 0.7 } }, compact ? '—' : 'MM —')], compact))
+      } else if (minimax?.status === 'failed') {
+        chips.push(chip(DANGER, 'minimax', {}, [h('span', null, compact ? '—' : 'MM ✕')], compact))
       }
       return chips
     }
