@@ -183,7 +183,14 @@ window.__ModuleLoader__.load({
       const store = directory?.store
       const subscribeModel = useCallback(callback => store === undefined ? () => {} : store.subscribe(callback), [store])
       const readModel = useCallback(() => store === undefined ? undefined : store.getSnapshot(), [store])
-      return useSyncExternalStore(subscribeModel, readModel, emptySnapshot)?.current
+      const modelState = useSyncExternalStore(subscribeModel, readModel, emptySnapshot)
+      const selection = modelState?.current
+      const label = selection === undefined
+        ? undefined
+        : modelState?.groups
+          ?.flatMap(group => group.models)
+          .find(model => model.id === selection.model)?.name ?? selection.model
+      return { selection, label }
     }
 
     const money = (wallet) => {
@@ -312,6 +319,15 @@ window.__ModuleLoader__.load({
       return undefined
     }
 
+    /** Short model caption for the phone header. */
+    const shortModelLabel = (model) => {
+      if (model === undefined || model === null || model === '') return undefined
+      const label = String(model)
+        .replace(/^deepseek-/i, '')
+        .replace(/^step-/i, '')
+      return label.length > 18 ? `${label.slice(0, 17)}…` : label
+    }
+
     /** Compact MiniMax text keeps both windows and their countdowns. */
     const minimaxParts = (provider, text, now) => {
       const model = provider.models?.find(entry => entry.model === 'general') ?? provider.models?.[0]
@@ -355,7 +371,7 @@ window.__ModuleLoader__.load({
       return `${SHORT[id]} —`
     }
 
-    const chip = (id, provider, text, now, compact, showLabel, summary) => {
+    const chip = (id, provider, text, now, compact, showLabel, summary, modelLabel) => {
       const severity = severityOf(id, provider)
       const look = LOOK[severity]
       const parts = summary ? [summaryOf(id, provider, text)] : providerParts(id, provider, text, now, compact, showLabel)
@@ -365,7 +381,12 @@ window.__ModuleLoader__.load({
         background: look.background, color: look.color,
         fontWeight: severity === NORMAL ? 400 : 600, whiteSpace: 'nowrap', textDecoration: 'none',
       }
-      const children = parts.map((part, index) => h('span', { key: `${id}-${index}` }, part))
+      const children = []
+      if (compact && modelLabel !== undefined) {
+        children.push(h('span', { key: `${id}-model`, style: { opacity: 0.75 } }, modelLabel))
+        children.push(h('span', { key: `${id}-model-sep`, style: { opacity: 0.4 } }, '·'))
+      }
+      parts.forEach((part, index) => children.push(h('span', { key: `${id}-${index}` }, part)))
       if (provider?.topUpUrl === undefined) return h('span', { key: id, style, title: describeProvider(id, provider, text, now) }, ...children)
       return h('a', {
         key: id,
@@ -400,10 +421,12 @@ window.__ModuleLoader__.load({
       const { snapshot, error, busy, now } = useBalance()
       const compact = useCompact()
       const text = language()
-      const selection = useCurrentModel(sessionId, modelDirectories)
+      const model = useCurrentModel(sessionId, modelDirectories)
+      const selection = model.selection
       const current = providerForSelection(selection)
       const ids = compact ? (current === undefined ? [] : [current]) : PROVIDERS
-      const chips = ids.map(id => chip(id, snapshot?.[id], text, now, compact, true, false))
+      const modelLabel = compact ? shortModelLabel(model.label) : undefined
+      const chips = ids.map(id => chip(id, snapshot?.[id], text, now, compact, true, false, modelLabel))
       const title = compact && current !== undefined
         ? describeProvider(current, snapshot?.[current], text, now)
         : PROVIDERS.map(id => describeProvider(id, snapshot?.[id], text, now)).join('\n')
@@ -437,7 +460,8 @@ window.__ModuleLoader__.load({
             ?? document.querySelector('[data-provider-id][data-model-id]')
           const provider = element?.getAttribute('data-provider-id')
           const model = element?.getAttribute('data-model-id')
-          setSelection(previous => previous?.provider === provider && previous?.model === model ? previous : { provider, model })
+          const label = element?.textContent?.trim()
+          setSelection(previous => previous?.provider === provider && previous?.model === model && previous?.label === label ? previous : { provider, model, label })
         }
         read()
         const observer = new MutationObserver(read)
@@ -479,8 +503,68 @@ window.__ModuleLoader__.load({
             ? [h('span', { key: 'loading', style: { opacity: 0.7 } }, text.loading)]
             : current === undefined
               ? [h('span', { key: 'unknown', style: { opacity: 0.7 } }, '—')]
-              : [chip(current, snapshot?.[current], text, now, true, false, false)]),
+              : [chip(current, snapshot?.[current], text, now, true, false, false, shortModelLabel(selection?.label ?? selection?.model))]),
       )
+    }
+
+    /** One full provider row in the expanded sidebar. */
+    const SidebarProviderRow = ({ id, provider, text, now }) => {
+      const severity = severityOf(id, provider)
+      const look = LOOK[severity]
+      const label = id === 'deepseek' ? 'DeepSeek' : id === 'minimax' ? 'MiniMax' : 'StepFun'
+      const source = provider?.source === 'gateway' ? 'gateway' : provider?.source === 'local' ? 'local' : ''
+      let value = '—'
+      let detail = ''
+      if (provider?.status === 'failed') {
+        value = '✕'
+        detail = provider.reason ?? text.failed
+      } else if (provider?.status === 'unconfigured') {
+        detail = text.unconfigured
+      } else if (id === 'deepseek' && provider?.wallets?.length > 0) {
+        const wallet = provider.wallets[0]
+        value = money(wallet)
+        detail = `${wallet.currency}${source === '' ? '' : ` · ${source}`}`
+      } else if (id === 'minimax' && provider?.status === 'ok') {
+        const model = provider.models?.find(entry => entry.model === 'general') ?? provider.models?.[0]
+        const values = [windowPercent(model?.session), windowPercent(model?.weekly)].filter(percent => percent !== undefined)
+        value = values.length === 0 ? '—' : `${Math.min(...values).toFixed(0)}%`
+        const windows = []
+        for (const [name, entry] of [[text.session, model?.session], [text.weekly, model?.weekly]]) {
+          const percent = windowPercent(entry)
+          if (percent === undefined) continue
+          const left = duration(entry?.resetAt, now)
+          windows.push(`${name} ${percent.toFixed(0)}%${left === undefined ? '' : ` ↻${left}`}`)
+        }
+        detail = `${windows.join(' · ')}${source === '' ? '' : ` · ${source}`}`
+      } else if (id === 'stepfun' && provider?.status === 'ok') {
+        value = `${provider.remainingPercent.toFixed(0)}%`
+        const left = duration(provider.resetAt ?? provider.expiresAt, now)
+        const when = provider.resetAt !== undefined
+          ? left === undefined ? '' : ` ↻${left}`
+          : left === undefined ? '' : ` ${text.expires} ${left}`
+        detail = `${credits(provider.remainingCredits)} / ${credits(provider.totalCredits)} credits${provider.planName === '' ? '' : ` · ${provider.planName}`}${when}${source === '' ? '' : ` · ${source}`}`
+      }
+      const style = {
+        display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0,
+        padding: '4px 6px', borderRadius: 8, boxSizing: 'border-box',
+        background: look.background, color: look.color, textDecoration: 'none',
+      }
+      const content = [
+        h('div', { key: 'line', style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, minWidth: 0 } },
+          h('span', { style: { fontSize: 11, fontWeight: 600, flex: 'none' } }, label),
+          h('span', { style: { fontSize: 12, fontWeight: severity === NORMAL ? 400 : 700, fontVariantNumeric: 'tabular-nums', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, value),
+        ),
+        h('div', { key: 'detail', style: { fontSize: 9, lineHeight: '13px', opacity: 0.8, whiteSpace: 'normal', overflowWrap: 'anywhere' } }, detail),
+      ]
+      if (provider?.topUpUrl === undefined) return h('div', { key: id, style, title: describeProvider(id, provider, text, now) }, ...content)
+      return h('a', {
+        key: id,
+        href: provider.topUpUrl,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        title: `${text.topUp}: ${label}\n${describeProvider(id, provider, text, now)}`,
+        style,
+      }, ...content)
     }
 
     /** Sidebar footer: all providers, independent of the selected model. */
@@ -507,18 +591,19 @@ window.__ModuleLoader__.load({
           }),
         )
       }
+      const rows = PROVIDERS.map(id => SidebarProviderRow({ id, provider: snapshot?.[id], text, now }))
       return h('div', {
         title: error === 'unauthorized' ? text.unauthorized : error === 'failed' ? text.failed : PROVIDERS.map(id => describeProvider(id, snapshot?.[id], text, now)).join('\n'),
         style: {
-          display: 'flex', alignItems: 'center', gap: 4, flex: '1 1 100%', minWidth: 0,
-          boxSizing: 'border-box', padding: '4px 6px', overflow: 'hidden',
+          display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 100%', minWidth: 0,
+          boxSizing: 'border-box', padding: '4px 0', overflow: 'hidden',
         },
       },
         ...(error !== undefined
-          ? [h('span', { key: 'error', style: { color: LOOK[DANGER].color, fontSize: 11 } }, error === 'unauthorized' ? text.unauthorized : text.failed)]
+          ? [h('div', { key: 'error', style: { color: LOOK[DANGER].color, fontSize: 11, padding: '4px 6px' } }, error === 'unauthorized' ? text.unauthorized : text.failed)]
           : snapshot === undefined
-            ? [h('span', { key: 'loading', style: { opacity: 0.7, fontSize: 11 } }, text.loading)]
-            : PROVIDERS.map(id => chip(id, snapshot?.[id], text, now, true, true, true))),
+            ? [h('div', { key: 'loading', style: { opacity: 0.7, fontSize: 11, padding: '4px 6px' } }, text.loading)]
+            : rows),
       )
     }
 

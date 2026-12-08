@@ -17,12 +17,16 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
 - **StepFun** — remaining Step Plan subscription credits as a percentage; the
   tooltip also shows remaining/total credits, plan name and expiry.
 
-On a phone (under 720 px) the header shows only the provider used by the current
-model. New Sessions read the staged composer model; existing Sessions read DSH's
-shared model directory. The sidebar footer always shows all three providers:
+On a phone (under 720 px) the header shows only the current model and its
+provider's remaining amount, for example `V4.1-Flash · ¥16.1` or
+`stepfun · 90%↻29d22h`. New Sessions read the staged composer model; existing
+Sessions read DSH's shared model directory. The sidebar footer always shows all
+three providers, one full row per provider:
 
 ```
-DS ¥16.1 · MM 31% · SF 93%
+DeepSeek  ¥16.14          CNY · local
+MiniMax   31%   5h 31% ↻2h30m · week 32% ↻5d23h · gateway
+StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h · gateway
 ```
 
 Each readout links to that provider's top-up or account page. Hovering shows the

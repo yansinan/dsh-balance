@@ -1,6 +1,6 @@
 {
   "name": "dsh-balance-readout",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "DeepSeek, MiniMax and StepFun quota in the DeepSeek Harness Web UI header and sidebar.",
   "license": "MIT",
   "repository": {

@@ -18,15 +18,18 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
   of the plan total; the tooltip also shows credits, plan name and expiry.
 
 The wide chat header shows every provider. On a phone (under 720 px) it shows
-**only the provider used by the current model**, so a StepFun Session shows the
-StepFun percentage and a DeepSeek Session shows the balance. New Sessions read
-the staged composer model; existing Sessions read DSH's shared model directory.
+**only the current model and its provider's remaining amount**, so a StepFun
+Session shows `stepfun · 90%↻29d22h` and a DeepSeek Session shows
+`V4.1-Flash · ¥16.1`. New Sessions read the staged composer model; existing
+Sessions read DSH's shared model directory.
 
-The **sidebar footer always shows all providers**, independent of the selected
-model:
+The **sidebar footer always shows all providers**, one full row per provider,
+independent of the selected model:
 
 ```
-DS ¥16.1 · MM 31% · SF 93%
+DeepSeek  ¥16.14          CNY · local
+MiniMax   31%   5h 31% ↻2h30m · week 32% ↻5d23h · gateway
+StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h · gateway
 ```
 
 Each readout is a link to that provider's top-up or account page. Hovering shows

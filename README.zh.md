@@ -16,14 +16,16 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
 - **StepFun**（`SF`）—— Step Plan 订阅 Credits 剩余百分比；悬停可看到剩余/总量 Credits、
   套餐名称与到期时间。
 
-宽屏标题行显示全部提供方。手机（低于 720px）只显示**当前模型所属提供方**的余量：
-StepFun 会话显示 StepFun 百分比，DeepSeek 会话显示余额。新会话读取输入框里暂存的模型选择，
-已有会话读取 DSH 的共享模型目录。
+宽屏标题行显示全部提供方。手机（低于 720px）只显示**当前模型 + 该提供方的余量**：
+StepFun 会话显示 `stepfun · 90%↻29d22h`，DeepSeek 会话显示 `V4.1-Flash · ¥16.1`。
+新会话读取输入框里暂存的模型选择，已有会话读取 DSH 的共享模型目录。
 
-**侧栏底部始终显示全部提供方**，不受当前模型影响：
+**侧栏底部始终显示全部提供方**，每家一行、信息完整展开，不受当前模型影响：
 
 ```
-DS ¥16.1 · MM 31% · SF 93%
+DeepSeek  ¥16.14          CNY · local
+MiniMax   31%   5h 31% ↻2h30m · week 32% ↻5d23h · gateway
+StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h · gateway
 ```
 
 每块读数都是链接，点击打开对应平台的充值/账户页。悬停显示完整数字、重置/到期时间和数据来源；
