@@ -36,8 +36,9 @@ glyph.
 
 Each readout is a **link**: clicking it opens that provider's top-up page in a
 new tab. Hovering shows every figure with its exact reset moment, `⟳` forces a
-refresh, and the readout also refreshes once a minute. Countdowns update every
-30 seconds.
+refresh. The readout polls every 60 seconds, and after a failed read it retries
+every 15 seconds — with a fresh provider read, not the cached failure — until it
+recovers. Countdowns update every 30 seconds.
 
 ### Top-up shortcuts
 

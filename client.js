@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const useState = React.useState
     const useEffect = React.useEffect
     const useCallback = React.useCallback
+    const useRef = React.useRef
 
     /** Labels for the two supported interface languages. */
     const TEXT = {
@@ -73,6 +74,10 @@ window.__ModuleLoader__.load({
 
     /** Header width under which the compact tier is rendered. */
     const COMPACT_WIDTH = 720
+    /** Steady-state poll interval. */
+    const POLL_MS = 60_000
+    /** Retry interval after a failed read, so recovery does not wait a full minute. */
+    const RETRY_MS = 15_000
 
     /** Interface language, read from the document the plugin renders into. */
     const language = () => {
@@ -362,6 +367,10 @@ window.__ModuleLoader__.load({
       const [now, setNow] = useState(() => Date.now())
       const [compact, setCompact] = useState(() => window.innerWidth < COMPACT_WIDTH)
 
+      // Whether the last attempt failed; the poll loop retries sooner and
+      // bypasses the Host cache while it is true.
+      const failedRef = useRef(false)
+
       const load = useCallback(async (force) => {
         setBusy(true)
         try {
@@ -371,17 +380,25 @@ window.__ModuleLoader__.load({
           })
           if (response.status === 401 || response.status === 403) {
             setError('unauthorized')
-            return
+            failedRef.current = true
+            return false
           }
           if (!response.ok) {
             setError('failed')
-            return
+            failedRef.current = true
+            return false
           }
           setError(undefined)
-          setSnapshot(await response.json())
+          const value = await response.json()
+          setSnapshot(value)
           setNow(Date.now())
+          // A provider-level failure also deserves the faster retry.
+          failedRef.current = value?.deepseek?.status === 'failed' || value?.minimax?.status === 'failed'
+          return true
         } catch {
           setError('failed')
+          failedRef.current = true
+          return false
         } finally {
           setBusy(false)
         }
@@ -396,12 +413,21 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
-        load(false)
-        const fetchTimer = setInterval(() => { load(false) }, 60_000)
+        let timer = 0
+        let cancelled = false
+        // One attempt per turn: a failed read retries in RETRY_MS and forces a
+        // fresh provider read, a good one waits POLL_MS.
+        const tick = async () => {
+          await load(failedRef.current)
+          if (cancelled) return
+          timer = setTimeout(tick, failedRef.current ? RETRY_MS : POLL_MS)
+        }
+        tick()
         // Countdowns move on their own between refresh requests.
         const clockTimer = setInterval(() => { setNow(Date.now()) }, 30_000)
         return () => {
-          clearInterval(fetchTimer)
+          cancelled = true
+          clearTimeout(timer)
           clearInterval(clockTimer)
         }
       }, [load])

@@ -22,7 +22,8 @@ glyph when even that does not fit.
 Each readout carries its own warning state and links to that provider's top-up
 page (DeepSeek: `platform.deepseek.com/top_up`; MiniMax: the console plan page of
 the platform that answered). Hovering lists every figure with its exact reset
-moment, `⟳` forces a refresh, the readout also refreshes every minute, and the
+moment, `⟳` forces a refresh, the readout polls every 60 seconds, and a failed
+read retries every 15 seconds with a fresh provider read until it recovers. The
 countdowns tick every 30 seconds.
 
 ## Where the numbers come from

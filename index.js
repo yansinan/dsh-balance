@@ -50,6 +50,9 @@ const MINIMAX_KEY_REFS = ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_SUBS
 /** How long a fetched snapshot stays fresh. */
 const CACHE_MS = 60_000
 
+/** Shorter freshness after a provider read failed, so a retry is not served stale. */
+const FAILED_CACHE_MS = 10_000
+
 /** Per-request deadline for one provider call. */
 const REQUEST_TIMEOUT_MS = 15_000
 
@@ -302,14 +305,15 @@ export const inject = ['webServer', 'connection', 'credentials']
 
 /** Register the authenticated snapshot route and keep a short-lived cache. */
 export function apply(ctx) {
-  let cached = { at: 0, value: undefined }
+  let cached = { at: 0, ttl: CACHE_MS, value: undefined }
 
   const snapshot = async (force) => {
     const now = Date.now()
-    if (!force && cached.value !== undefined && now - cached.at < CACHE_MS) return cached.value
+    if (!force && cached.value !== undefined && now - cached.at < cached.ttl) return cached.value
     const [deepseek, minimax] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx)])
     const value = { deepseek, minimax, fetchedAt: new Date().toISOString() }
-    cached = { at: now, value }
+    const failed = deepseek.status === 'failed' || minimax.status === 'failed'
+    cached = { at: now, ttl: failed ? FAILED_CACHE_MS : CACHE_MS, value }
     return value
   }
 
