@@ -1,7 +1,7 @@
 {
   "name": "dsh-balance-readout",
-  "version": "1.1.0",
-  "description": "DeepSeek balance and MiniMax Token Plan quota in the DeepSeek Harness Web UI chat header.",
+  "version": "1.2.0",
+  "description": "DeepSeek, MiniMax and StepFun quota in the DeepSeek Harness Web UI header and sidebar.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,13 +12,14 @@
     "url": "https://github.com/yansinan/dsh-balance/issues"
   },
   "keywords": [
-    "dsh",
-    "deepseek-harness",
-    "plugin",
-    "deepseek",
-    "minimax",
     "balance",
-    "quota"
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "minimax",
+    "plugin",
+    "quota",
+    "stepfun"
   ],
   "publishConfig": {
     "access": "public"
@@ -50,7 +51,10 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-settings-general",
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     }
   },

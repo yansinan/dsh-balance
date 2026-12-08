@@ -1,23 +1,37 @@
 # dsh-balance-readout
 
-在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web UI 的对话标题行里显示
-DeepSeek 余额与 MiniMax Token Plan 额度。
+在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web UI 里显示
+DeepSeek 余额、MiniMax Token Plan 额度和 StepFun 订阅 Credits。
 
 [English](README.md)
 
-![对话标题行的读数](docs/pill.png)
-
-会话标题旁边是两块**互相独立**的读数：
+![标题行与侧栏的读数](docs/pill.png)
 
 ```
-DS ¥12.87 ↗   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h ↗   ⟳
+DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · ⟳
 ```
 
-- **DeepSeek**（`DS`）—— 这个 API Key 的账户余额（按币种）。
-- **MiniMax**（`MM`）—— Token Plan 各窗口（当期 5 小时窗口、本周窗口）的剩余百分比，
-  后面跟下次刷新的倒计时（`↻1h3m` = 该窗口还剩 1 小时 3 分）。
+- **DeepSeek**（`DS`）—— 账户余额，按币种。
+- **MiniMax**（`MM`）—— 当期 5 小时窗口与本周窗口的剩余百分比，各带重置倒计时。
+- **StepFun**（`SF`）—— Step Plan 订阅 Credits 剩余百分比；悬停可看到剩余/总量 Credits、
+  套餐名称与到期时间。
 
-两块**各自带警告状态**，MiniMax 用光不会把 DeepSeek 一起染红，反之亦然：
+宽屏标题行显示全部提供方。手机（低于 720px）只显示**当前模型所属提供方**的余量：
+StepFun 会话显示 StepFun 百分比，DeepSeek 会话显示余额。新会话读取输入框里暂存的模型选择，
+已有会话读取 DSH 的共享模型目录。
+
+**侧栏底部始终显示全部提供方**，不受当前模型影响：
+
+```
+DS ¥16.1 · MM 31% · SF 93%
+```
+
+每块读数都是链接，点击打开对应平台的充值/账户页。悬停显示完整数字、重置/到期时间和数据来源；
+`⟳` 强制刷新。
+
+## 警告颜色
+
+每个提供方各自独立判断：
 
 | 读数 | 条件 | 颜色 |
 |---|---|---|
@@ -25,34 +39,33 @@ DS ¥12.87 ↗   ·   MM 5h 0% ↻1h3m · week 56% ↻6d10h ↗   ⟳
 | DeepSeek 余额 | 低于 1 | 红色加粗 |
 | MiniMax 窗口剩余 | ≤ 20% | 琥珀色加粗 |
 | MiniMax 窗口剩余 | 0% | 红色加粗 |
+| StepFun 订阅剩余 | ≤ 20% | 琥珀色加粗 |
+| StepFun 订阅剩余 | 0% | 红色加粗 |
 
-窄标题行（手机，720px 以下）自动切换成精简版：小数只留一位、标签缩写，倒计时保留，
-即 `¥12.1 · 0%↻16m 周56%↻6d9h`（英文界面为 `W56%↻6d9h`），不再显示箭头和刷新按钮，
-两块读数仍然是链接；连精简版都放不下的标题行会用省略号截断，而不是把字符切掉一半。
+正常每 **60 秒**轮询一次；**读取失败后每 15 秒重试一次**，且重试绕过缓存拿最新数据，
+直到恢复。倒计时每 30 秒走一次。
 
-每块读数都是一个**链接**：点它会在新标签页打开对应平台的充值页。悬停可看到每项的精确重置时刻，
-`⟳` 按钮强制刷新。正常情况下每 **60 秒**轮询一次；**读取失败后每 15 秒重试一次**（重试会绕过缓存拿最新数据），直到恢复为止。倒计时每 30 秒走一次。
-
-### 充值快捷入口
+## 充值快捷入口
 
 | 读数 | 打开 |
 |---|---|
 | `DS …` | `https://platform.deepseek.com/top_up` |
-| `MM …` | MiniMax 控制台套餐页 —— 国内平台 `https://platform.minimaxi.com/console/plan`，国际平台 `https://platform.minimax.io/console/plan` |
+| `MM …` | `https://platform.minimaxi.com/console/plan` 或 `https://platform.minimax.io/console/plan` |
+| `SF …` | `https://platform.stepfun.ai/account-overview` |
 
-两个链接都由 Host 端随快照一起返回，Client 不硬编码平台域名，跟着实际应答的那个平台走。
+链接由 Host 端随快照返回，Client 跟着实际应答的平台走。
 
 ## 前置要求
 
 - DSH 0.2.x，且使用 Web profile（`dsh web`）。
-- 余额需要 DeepSeek API Key；额度需要 MiniMax Key，且必须是 **Token Plan 订阅 Key**
-  （按量付费 Key 没有窗口，会退化成显示余额）。
+- 余额需要 DeepSeek API Key；MiniMax 窗口需要 Token Plan Key；StepFun 订阅需要 Step Plan Key。
+  按量付费 Key 在提供方支持时显示为余额。
 
 ## 安装
 
 ### 让 agent 安装（推荐）
 
-在 DSH 会话里，agent 用它的 `plugin_manager` 工具即可完成安装——安装 bundle 的同时会装包并在
+在 DSH 会话里，agent 用 `plugin_manager` 工具即可完成安装——安装 bundle 的同时会装包并在
 profile 里启用它：
 
 ```
@@ -67,10 +80,10 @@ plugin_manager action=install_bundle target=github:yansinan/dsh-balance
 | `/absolute/path/to/dsh-balance` | 本机已有 checkout（软链安装，改文件即生效） |
 | `dsh-balance-readout` | 发布到 npm 之后 |
 
-装完 agent 可以这样确认装配成功、并在会话里看到读数：
+装完 agent 可以这样确认装配成功：
 
 ```
-plugin_manager action=list_bundles            # 该 bundle 显示为 enabled
+plugin_manager action=list_bundles
 dsh --profile web --dump-config | grep provider-balance
 ```
 
@@ -80,7 +93,6 @@ dsh --profile web --dump-config | grep provider-balance
 ### 手工用 CLI
 
 ```sh
-# 先 clone
 git clone https://github.com/yansinan/dsh-balance
 dsh plugin --profile web add /absolute/path/to/dsh-balance
 # 然后在「插件」页把该 bundle 启用一次（或用 plugin_manager set_bundle）
@@ -94,25 +106,24 @@ dsh plugin --profile web add /absolute/path/to/dsh-balance
 refs:
   DEEPSEEK_API_KEY: sk-...
   MINIMAX_API_KEY: sk-cp-...
+  STEPFUN_API_KEY: sk-...
 ```
 
-凭据库在每次请求时读取且有文件监听，改完不用重启。MiniMax 的 Key 只属于一个平台，插件会记住上次
-成功的 host，否则先试国际站再试国内站，遇到 `invalid api key` 的 host 自动跳过。
+凭据库在每次请求时读取且有文件监听，改完不用重启。也可以不配这些 ref，全部走下面的网关兜底。
 
 ## 实现方式
 
 一个包里的两半：
 
-- **Host**（`index.js`）—— 读凭据、请求两家接口、缓存 60 秒，通过 `/api/balance/snapshot` 输出；
-  该路由用 DSH 自己的连接准入校验，和 Web UI 其余请求一样需要浏览器会话 cookie。
-- **Client**（`client.js`）—— 一个很小的模块，注册进 `conversation.session.header.actions` 槽位，
-  渲染那两块读数。
+- **Host**（`index.js`）—— 读凭据、请求提供方、缓存 60 秒（失败后 10 秒），通过
+  `/api/balance/snapshot` 输出；该路由用 DSH 自己的连接准入校验，和 Web UI 其余请求一样需要
+  浏览器会话 cookie。
+- **Client**（`client.js`）—— 注册标题行读数、新会话顶栏读数和侧栏底部条；两块界面共用同一个轮询循环。
 
 每个提供方都是**本地优先、网关兜底**：
 
 1. **本地凭据** —— 直连提供方接口。
-2. **LiteLLM 网关** —— 本机没有 key 或直连失败时，改问持有 key 的网关：
-   `GET {gateway}/quota/minimax`、`GET {gateway}/balance/deepseek`。
+2. **LiteLLM 网关** —— 本机没有 key 或直连失败时，改问持有 key 的网关。
 
 网关默认 `http://serverhome.tail2e6efb.ts.net/litellm/hermes`，可用 DSH 环境变量
 `DSH_BALANCE_GATEWAY` 覆盖。走网关取到的值会在悬停提示里标 `(gateway)`。
@@ -122,10 +133,11 @@ refs:
 | DeepSeek | `GET https://api.deepseek.com/user/balance` | `GET {gateway}/balance/deepseek` |
 | MiniMax（Token Plan） | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
 | MiniMax（按量付费） | `GET {host}/account/query_balance` | — |
+| StepFun（Step Plan） | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
 
 ### 网关兜底怎么配
 
-网关是一台 LiteLLM proxy，在 `config.yaml` 里声明两条 pass-through 路由
+网关是一台 LiteLLM proxy，在 `config.yaml` 里声明三条 pass-through 路由
 （tailnet 内免 key，`auth: false`）：
 
 ```yaml
@@ -146,6 +158,14 @@ general_settings:
       auth: false
       headers:
         Authorization: "Bearer os.environ/DEEPSEEK_API_KEY"
+        accept: application/json
+    - path: "/quota/stepfun"
+      target: "https://api.stepfun.ai/step_plan/v1/usage"
+      methods: ["GET"]
+      timeout: 15
+      auth: false
+      headers:
+        Authorization: "Bearer os.environ/STEPFUN_API_KEY"
         accept: application/json
 ```
 
@@ -180,6 +200,9 @@ npm publish
 
 - MiniMax 的套餐只有「当期 5 小时窗口 + 本周窗口」，接口里没有自然日窗口。
 - MiniMax 按模型族报告用量，读数只展示 `general`（文本与图片模型），不含视频模型。
+- StepFun 返回的是订阅 Credits，不是货币；悬停显示剩余与总量 Credits。
+- 手机顶栏的模型映射：`step*` → StepFun，`deepseek*` → DeepSeek，
+  `minimax`/`cheep`/`subscripe` → MiniMax；未知模型不猜，显示 `—`。
 - 这是 Web UI 界面元素，headless profile 里不会显示。
 - 阈值是 `client.js` 顶部的三个常量（`MONEY_WARN`、`MONEY_DANGER`、`PERCENT_WARN`）。
 

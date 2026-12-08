@@ -1,9 +1,13 @@
 /**
- * Client half of the balance bundle: two independent readouts in the chat
- * Session header (next to the title), one for the DeepSeek balance and one for
- * the MiniMax quota windows, each coloured by its own state and, for MiniMax,
- * counting down to the next quota refresh. The data comes from the Host
- * through one authenticated route; no credential reaches the browser.
+ * Client half of the balance bundle.
+ *
+ * - Chat header: all providers on wide screens, only the current model's
+ *   provider on a phone.
+ * - Sidebar footer: every provider, always visible.
+ *
+ * The Host owns the credentials and serves one authenticated snapshot route;
+ * the browser only receives numbers. A failed read retries every 15 seconds,
+ * a good read every 60 seconds.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-balance-readout',
@@ -13,13 +17,15 @@ window.__ModuleLoader__.load({
     const useState = React.useState
     const useEffect = React.useEffect
     const useCallback = React.useCallback
+    const useMemo = React.useMemo
     const useRef = React.useRef
+    const useSyncExternalStore = React.useSyncExternalStore
 
-    /** Labels for the two supported interface languages. */
     const TEXT = {
       zh: {
         deepseek: 'DeepSeek 余额',
         minimax: 'MiniMax 额度',
+        stepfun: 'StepFun 订阅额度',
         session: '5h',
         weekly: '周',
         weekShort: '周',
@@ -29,14 +35,18 @@ window.__ModuleLoader__.load({
         unauthorized: '需要登录',
         reset: '重置',
         resetsIn: '后重置',
+        expires: '到期',
         topUp: '打开充值页',
         refresh: '刷新',
         exhausted: '已用尽',
         low: '偏低',
+        balances: '余额与额度',
+        noMapping: '当前模型没有对应的余额数据',
       },
       en: {
         deepseek: 'DeepSeek balance',
         minimax: 'MiniMax quota',
+        stepfun: 'StepFun subscription',
         session: '5h',
         weekly: 'week',
         weekShort: 'W',
@@ -46,82 +56,160 @@ window.__ModuleLoader__.load({
         unauthorized: 'sign-in required',
         reset: 'resets',
         resetsIn: 'to reset',
+        expires: 'expires',
         topUp: 'Open top-up page',
         refresh: 'Refresh',
         exhausted: 'used up',
         low: 'low',
+        balances: 'Balances',
+        noMapping: 'No balance data is mapped to the current model',
       },
     }
 
-    /** DeepSeek balance under this amount is shown as a warning. */
+    const PROVIDERS = ['deepseek', 'minimax', 'stepfun']
+    const SHORT = { deepseek: 'DS', minimax: 'MM', stepfun: 'SF' }
     const MONEY_WARN = 5
-    /** DeepSeek balance under this amount is shown as critical. */
     const MONEY_DANGER = 1
-    /** A MiniMax window at or below this percentage is shown as a warning. */
     const PERCENT_WARN = 20
-
-    /** Severity ranks; each readout carries its own. */
+    const COMPACT_WIDTH = 720
+    const POLL_MS = 60_000
+    const RETRY_MS = 15_000
     const NORMAL = 0
     const WARN = 1
     const DANGER = 2
-
-    /** Text and tint per severity; DSH theme tokens first, fixed colours as fallback. */
     const LOOK = {
       [NORMAL]: { color: 'var(--dsw-alias-label-secondary, #6b7280)', background: 'transparent' },
       [WARN]: { color: 'var(--dsw-alias-state-warn-primary, #b45309)', background: 'rgb(217 119 6 / 12%)' },
       [DANGER]: { color: 'var(--dsw-alias-state-error-primary, #dc2626)', background: 'rgb(220 38 38 / 14%)' },
     }
 
-    /** Header width under which the compact tier is rendered. */
-    const COMPACT_WIDTH = 720
-    /** Steady-state poll interval. */
-    const POLL_MS = 60_000
-    /** Retry interval after a failed read, so recovery does not wait a full minute. */
-    const RETRY_MS = 15_000
-
-    /** Interface language, read from the document the plugin renders into. */
     const language = () => {
       const tag = (document.documentElement.lang || '').slice(0, 2).toLowerCase()
       return TEXT[tag] === undefined ? TEXT.en : TEXT[tag]
     }
 
-    /** Money with the currency symbol the provider reports. */
+    // One snapshot stream shared by the header and the sidebar.
+    const listeners = new Set()
+    let state = { snapshot: undefined, error: undefined, busy: false, now: Date.now() }
+    let started = false
+    let inFlight = false
+    let failed = false
+    let pollTimer = 0
+    let clockTimer = 0
+
+    const publish = (next) => {
+      state = next
+      for (const listener of listeners) listener()
+    }
+
+    const schedule = () => {
+      if (!started) return
+      clearTimeout(pollTimer)
+      pollTimer = setTimeout(() => { load(failed) }, failed ? RETRY_MS : POLL_MS)
+    }
+
+    const load = async (force) => {
+      if (inFlight) return
+      inFlight = true
+      publish({ ...state, busy: true })
+      try {
+        const response = await fetch(`/api/balance/snapshot${force === true ? '?refresh=1' : ''}`, {
+          credentials: 'same-origin',
+          headers: { accept: 'application/json' },
+        })
+        if (response.status === 401 || response.status === 403) {
+          failed = true
+          publish({ ...state, error: 'unauthorized', busy: false })
+          return
+        }
+        if (!response.ok) {
+          failed = true
+          publish({ ...state, error: 'failed', busy: false })
+          return
+        }
+        const snapshot = await response.json()
+        failed = PROVIDERS.some(id => snapshot?.[id]?.status === 'failed')
+        publish({ snapshot, error: undefined, busy: false, now: Date.now() })
+      } catch {
+        failed = true
+        publish({ ...state, error: 'failed', busy: false })
+      } finally {
+        inFlight = false
+        schedule()
+      }
+    }
+
+    const subscribe = (listener) => {
+      listeners.add(listener)
+      if (!started) {
+        started = true
+        clockTimer = setInterval(() => { publish({ ...state, now: Date.now() }) }, 30_000)
+        load(failed)
+      }
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) {
+          started = false
+          clearTimeout(pollTimer)
+          clearInterval(clockTimer)
+        }
+      }
+    }
+    const getSnapshot = () => state
+    const useBalance = () => useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+    const useCompact = () => {
+      const [compact, setCompact] = useState(() => window.innerWidth < COMPACT_WIDTH)
+      useEffect(() => {
+        const measure = () => { setCompact(window.innerWidth < COMPACT_WIDTH) }
+        measure()
+        window.addEventListener('resize', measure)
+        return () => { window.removeEventListener('resize', measure) }
+      }, [])
+      return compact
+    }
+
+    const emptySubscribe = () => () => {}
+    const emptySnapshot = () => undefined
+
+    /** Current Session model selection from DSH's shared model directory. */
+    const useCurrentModel = (sessionId, modelDirectories) => {
+      // The Session binding can appear after the first render; resolve on each
+      // render (the resolver caches) instead of memoising an early miss.
+      let directory
+      if (sessionId !== undefined && modelDirectories !== undefined) {
+        try { directory = modelDirectories.directoryFor(sessionId) } catch { directory = undefined }
+      }
+      const store = directory?.store
+      const subscribeModel = useCallback(callback => store === undefined ? () => {} : store.subscribe(callback), [store])
+      const readModel = useCallback(() => store === undefined ? undefined : store.getSnapshot(), [store])
+      return useSyncExternalStore(subscribeModel, readModel, emptySnapshot)?.current
+    }
+
     const money = (wallet) => {
       const symbol = wallet.currency === 'CNY' ? '¥' : wallet.currency === 'USD' ? '$' : ''
       const amount = Number(wallet.total)
-      const text = Number.isFinite(amount)
+      const value = Number.isFinite(amount)
         ? amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : wallet.total
-      return `${symbol}${text}`
+      return `${symbol}${value}`
     }
-
-    /** Severity of a DeepSeek wallet from its remaining amount. */
-    const moneySeverity = (wallet) => {
+    const shortMoney = (wallet) => {
+      const symbol = wallet.currency === 'CNY' ? '¥' : wallet.currency === 'USD' ? '$' : ''
       const amount = Number(wallet.total)
-      if (!Number.isFinite(amount)) return NORMAL
-      if (amount < MONEY_DANGER) return DANGER
-      if (amount < MONEY_WARN) return WARN
-      return NORMAL
+      const value = Number.isFinite(amount)
+        ? amount.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+        : wallet.total
+      return `${symbol}${value}`
     }
-
-    /** Severity of a MiniMax window from its remaining percentage. */
-    const percentSeverity = (percent) => {
-      if (percent === undefined) return NORMAL
-      if (percent <= 0) return DANGER
-      if (percent <= PERCENT_WARN) return WARN
-      return NORMAL
+    const credits = (value) => {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return String(value ?? '')
+      if (number >= 1e9) return `${(number / 1e9).toFixed(number % 1e9 === 0 ? 0 : 1)}B`
+      if (number >= 1e6) return `${(number / 1e6).toFixed(number % 1e6 === 0 ? 0 : 1)}M`
+      if (number >= 1e3) return `${(number / 1e3).toFixed(number % 1e3 === 0 ? 0 : 1)}K`
+      return String(number)
     }
-
-    /** Remaining percent of one window, from the server or computed. */
-    const remainingPercent = (entry) => {
-      if (typeof entry?.remainingPercent === 'number') return entry.remainingPercent
-      if (typeof entry?.total === 'number' && entry.total > 0 && typeof entry.used === 'number') {
-        return Math.max(0, 100 - (entry.used / entry.total) * 100)
-      }
-      return undefined
-    }
-
-    /** Compact time until a moment: `39m`, `1h20m`, `6d9h`. */
     const duration = (iso, now) => {
       if (typeof iso !== 'string') return undefined
       const target = Date.parse(iso)
@@ -139,8 +227,6 @@ window.__ModuleLoader__.load({
       const rest = hours % 24
       return rest === 0 ? `${days}d` : `${days}d${rest}h`
     }
-
-    /** Local clock of a moment: `12-08 00:34`. */
     const clock = (iso) => {
       if (typeof iso !== 'string') return undefined
       const date = new Date(iso)
@@ -151,290 +237,149 @@ window.__ModuleLoader__.load({
       const minute = String(date.getMinutes()).padStart(2, '0')
       return `${month}-${day} ${hour}:${minute}`
     }
-
-    /** The `general` MiniMax model entry, or the first one reported. */
-    const generalModel = (minimax) => {
-      const models = minimax?.models ?? []
-      return models.find(entry => entry.model === 'general') ?? models[0]
+    const windowPercent = (entry) => {
+      if (typeof entry?.remainingPercent === 'number') return entry.remainingPercent
+      if (typeof entry?.total === 'number' && entry.total > 0 && typeof entry.used === 'number') {
+        return Math.max(0, 100 - (entry.used / entry.total) * 100)
+      }
+      return undefined
     }
-
-    /** One line of the tooltip per window, including its reset moment. */
-    const windowLine = (label, entry, text, now) => {
-      const percent = remainingPercent(entry)
-      if (percent === undefined) return undefined
-      const severity = percentSeverity(percent)
-      const mark = severity === DANGER ? ` (${text.exhausted})` : severity === WARN ? ` (${text.low})` : ''
-      const left = duration(entry?.resetAt, now)
-      const at = clock(entry?.resetAt)
-      const when = left !== undefined && at !== undefined
-        ? ` — ${left} ${text.resetsIn} (${at})`
-        : at !== undefined ? ` — ${text.reset} ${at}` : ''
-      return `${text.minimax} · ${label}: ${percent.toFixed(0)}%${when}${mark}`
+    const moneySeverity = (wallet) => {
+      const amount = Number(wallet.total)
+      if (!Number.isFinite(amount)) return NORMAL
+      if (amount < MONEY_DANGER) return DANGER
+      if (amount < MONEY_WARN) return WARN
+      return NORMAL
     }
+    const percentSeverity = (percent) => {
+      if (percent === undefined) return NORMAL
+      if (percent <= 0) return DANGER
+      if (percent <= PERCENT_WARN) return WARN
+      return NORMAL
+    }
+    const minimaxSeverity = (provider) => Math.max(
+      percentSeverity(windowPercent(provider?.models?.find(entry => entry.model === 'general')?.session)),
+      percentSeverity(windowPercent(provider?.models?.find(entry => entry.model === 'general')?.weekly)),
+    )
+    const severityOf = (id, provider) => {
+      if (provider?.status === 'failed') return DANGER
+      if (id === 'deepseek') return moneySeverity(provider?.wallets?.[0] ?? {})
+      if (id === 'minimax') return minimaxSeverity(provider)
+      return percentSeverity(provider?.remainingPercent)
+    }
+    const sourceMark = (provider) => provider?.source === 'gateway' ? ' (gateway)' : ''
 
-    /** Marker appended to a tooltip line that came from the fallback gateway. */
-    const via = (provider) => provider?.source === 'gateway' ? ' (gateway)' : ''
+    const providerTitle = (id, text) => id === 'deepseek' ? text.deepseek : id === 'minimax' ? text.minimax : text.stepfun
 
-    /** Tooltip text describing both providers in full. */
-    const describe = (snapshot, text, now) => {
-      if (snapshot === undefined) return `${text.deepseek} / ${text.minimax}: ${text.loading}`
+    const describeProvider = (id, provider, text, now) => {
+      if (provider === undefined) return `${providerTitle(id, text)}: ${text.loading}`
+      if (provider.status === 'unconfigured') return `${providerTitle(id, text)}: ${text.unconfigured}`
+      if (provider.status === 'failed') return `${providerTitle(id, text)}: ${text.failed} — ${provider.reason ?? ''}`
       const lines = []
-      const deepseek = snapshot.deepseek
-      if (deepseek?.status === 'ok') {
-        for (const wallet of deepseek.wallets) {
+      if (id === 'deepseek') {
+        for (const wallet of provider.wallets ?? []) {
           const severity = moneySeverity(wallet)
           const mark = severity === DANGER ? ` (${text.exhausted})` : severity === WARN ? ` (${text.low})` : ''
-          lines.push(`${text.deepseek} · ${wallet.currency}: ${money(wallet)}${mark}${via(deepseek)}`)
+          lines.push(`${text.deepseek} · ${wallet.currency}: ${money(wallet)}${mark}${sourceMark(provider)}`)
         }
-      } else if (deepseek?.status === 'unconfigured') {
-        lines.push(`${text.deepseek}: ${text.unconfigured}`)
-      } else {
-        lines.push(`${text.deepseek}: ${text.failed}${deepseek?.reason === undefined ? '' : ` — ${deepseek.reason}`}`)
-      }
-      const minimax = snapshot.minimax
-      if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
-        const model = generalModel(minimax)
-        if (model !== undefined) {
-          for (const [label, entry] of [[text.session, model.session], [text.weekly, model.weekly]]) {
-            const line = windowLine(label, entry, text, now)
-            if (line !== undefined) lines.push(`${line}${via(minimax)}`)
-          }
+      } else if (id === 'minimax') {
+        const model = provider.models?.find(entry => entry.model === 'general') ?? provider.models?.[0]
+        for (const [label, entry] of [[text.session, model?.session], [text.weekly, model?.weekly]]) {
+          const percent = windowPercent(entry)
+          if (percent === undefined) continue
+          const left = duration(entry?.resetAt, now)
+          const at = clock(entry?.resetAt)
+          const when = left !== undefined ? `${left} ${text.resetsIn}` : at !== undefined ? `${text.reset} ${at}` : ''
+          lines.push(`${text.minimax} · ${label}: ${percent.toFixed(0)}%${when === '' ? '' : ` — ${when}`}${sourceMark(provider)}`)
         }
-      } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
-        lines.push(`${text.minimax}: ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}${via(minimax)}`)
-      } else if (minimax?.status === 'unconfigured') {
-        lines.push(`${text.minimax}: ${text.unconfigured}`)
       } else {
-        lines.push(`${text.minimax}: ${text.failed}${minimax?.reason === undefined ? '' : ` — ${minimax.reason}`}`)
+        const left = duration(provider.resetAt ?? provider.expiresAt, now)
+        const at = clock(provider.resetAt ?? provider.expiresAt)
+        const when = provider.resetAt !== undefined
+          ? left !== undefined ? `${left} ${text.resetsIn}` : `${text.reset} ${at ?? ''}`
+          : left !== undefined ? `${text.expires} ${left}` : `${text.expires} ${at ?? ''}`
+        lines.push(`${text.stepfun}: ${provider.remainingPercent.toFixed(1)}% — ${credits(provider.remainingCredits)} / ${credits(provider.totalCredits)} credits${provider.planName === '' ? '' : ` · ${provider.planName}`} · ${when}${sourceMark(provider)}`)
       }
       return lines.join('\n')
     }
 
-    /**
-     * One chip: a provider readout with its own colour and tint, and a link to
-     * that provider's top-up page when the Host reported one.
-     * @param severity - warn state of this readout alone.
-     * @param key - React key.
-     * @param link - `{ href, title }` for the top-up page, or an empty object.
-     * @param children - the chip's content.
-     */
-    const chip = (severity, key, link, children, compact) => {
+    const providerForSelection = (selection) => {
+      const provider = String(selection?.provider ?? '').toLowerCase()
+      const model = String(selection?.model ?? '').toLowerCase()
+      if (provider.includes('step') || model.includes('step')) return 'stepfun'
+      if (provider.includes('deepseek') || model.includes('deepseek')) return 'deepseek'
+      if (provider.includes('minimax') || ['minimax', 'cheep', 'subscripe'].some(name => model.includes(name))) return 'minimax'
+      return undefined
+    }
+
+    /** Compact MiniMax text keeps both windows and their countdowns. */
+    const minimaxParts = (provider, text, now) => {
+      const model = provider.models?.find(entry => entry.model === 'general') ?? provider.models?.[0]
+      const parts = []
+      for (const [label, entry] of [[text.session, model?.session], [text.weekShort, model?.weekly]]) {
+        const percent = windowPercent(entry)
+        if (percent === undefined) continue
+        const left = duration(entry?.resetAt, now)
+        parts.push(`${label}${percent.toFixed(0)}%${left === undefined ? '' : `↻${left}`}`)
+      }
+      return parts
+    }
+
+    const providerParts = (id, provider, text, now, compact, showLabel) => {
+      if (provider?.status === 'failed') return [`${SHORT[id]} ✕`]
+      if (id === 'deepseek' && provider?.wallets?.length > 0) {
+        return [compact ? shortMoney(provider.wallets[0]) : `${SHORT[id]} ${money(provider.wallets[0])}`]
+      }
+      if (id === 'minimax' && provider?.status === 'ok') {
+        const parts = minimaxParts(provider, text, now)
+        if (!compact) parts.unshift(SHORT[id])
+        return parts
+      }
+      if (id === 'stepfun' && provider?.status === 'ok') {
+        const left = duration(provider.resetAt ?? provider.expiresAt, now)
+        const value = `${provider.remainingPercent.toFixed(0)}%${left === undefined ? '' : `↻${left}`}`
+        return [compact ? value : `${SHORT[id]} ${value}`]
+      }
+      return [compact ? '—' : `${SHORT[id]} —`]
+    }
+
+    const summaryOf = (id, provider, text) => {
+      if (provider?.status === 'failed') return `${SHORT[id]} ✕`
+      if (id === 'deepseek' && provider?.wallets?.length > 0) return `${SHORT[id]} ${shortMoney(provider.wallets[0])}`
+      if (id === 'minimax' && provider?.status === 'ok') {
+        const model = provider.models?.find(entry => entry.model === 'general') ?? provider.models?.[0]
+        const values = [windowPercent(model?.session), windowPercent(model?.weekly)].filter(value => value !== undefined)
+        return `${SHORT[id]} ${values.length === 0 ? '—' : `${Math.min(...values).toFixed(0)}%`}`
+      }
+      if (id === 'stepfun' && provider?.status === 'ok') return `${SHORT[id]} ${provider.remainingPercent.toFixed(0)}%`
+      return `${SHORT[id]} —`
+    }
+
+    const chip = (id, provider, text, now, compact, showLabel, summary) => {
+      const severity = severityOf(id, provider)
+      const look = LOOK[severity]
+      const parts = summary ? [summaryOf(id, provider, text)] : providerParts(id, provider, text, now, compact, showLabel)
       const style = {
         display: 'inline-flex', alignItems: 'center', gap: compact ? 3 : 5, flex: 'none',
         padding: compact ? '1px 5px' : '2px 8px', borderRadius: 999,
-        background: LOOK[severity].background, color: LOOK[severity].color,
-        fontWeight: severity === NORMAL ? 400 : 600, whiteSpace: 'nowrap',
-        textDecoration: 'none',
+        background: look.background, color: look.color,
+        fontWeight: severity === NORMAL ? 400 : 600, whiteSpace: 'nowrap', textDecoration: 'none',
       }
-      if (link.href === undefined) return h('span', { key, style }, ...children)
+      const children = parts.map((part, index) => h('span', { key: `${id}-${index}` }, part))
+      if (provider?.topUpUrl === undefined) return h('span', { key: id, style, title: describeProvider(id, provider, text, now) }, ...children)
       return h('a', {
-        key,
-        href: link.href,
+        key: id,
+        href: provider.topUpUrl,
         target: '_blank',
         rel: 'noopener noreferrer',
-        title: link.title,
-        'aria-label': link.title,
+        title: `${text.topUp}: ${providerTitle(id, text)}\n${describeProvider(id, provider, text, now)}`,
+        'aria-label': `${text.topUp}: ${providerTitle(id, text)}`,
         style,
       }, ...children, ...(compact ? [] : [h('span', { key: 'arrow', style: { opacity: 0.55, fontSize: 11 } }, '↗')]))
     }
 
-    /** A chip title describing the top-up target it opens. */
-    const linkTitle = (label, text) => `${text.topUp}: ${label}`
-
-    /** One window's text inside the MiniMax chip: `5h 0% ↻1h20m`. */
-    const windowText = (label, entry, now) => {
-      const percent = remainingPercent(entry)
-      if (percent === undefined) return undefined
-      const left = duration(entry?.resetAt, now)
-      return h('span', { key: label, style: { display: 'inline-flex', alignItems: 'baseline', gap: 4 } },
-        h('span', null, `${label} ${percent.toFixed(0)}%`),
-        left === undefined ? null : h('span', {
-          className: 'dsh-balance-countdown',
-          style: { opacity: 0.75, fontVariantNumeric: 'tabular-nums' },
-        }, `↻${left}`),
-      )
-    }
-
-    /** Money at one decimal place, for the compact tier. */
-    const shortMoney = (wallet) => {
-      const symbol = wallet.currency === 'CNY' ? '¥' : wallet.currency === 'USD' ? '$' : ''
-      const amount = Number(wallet.total)
-      const text = Number.isFinite(amount)
-        ? amount.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-        : wallet.total
-      return `${symbol}${text}`
-    }
-
-    /** One window as `0%↻21m` / `周56%↻6d9h`, for the compact tier. */
-    const shortWindow = (label, entry, now) => {
-      const percent = remainingPercent(entry)
-      if (percent === undefined) return undefined
-      const left = duration(entry?.resetAt, now)
-      return `${label}${percent.toFixed(0)}%${left === undefined ? '' : `↻${left}`}`
-    }
-
-    /**
-     * Build one tier's chips.
-     * @param text - labels of the current interface language.
-     * @param snapshot - the Host snapshot, or undefined while loading.
-     * @param error - the last request failure, or undefined.
-     * @param now - clock used for the countdowns.
-     * @param compact - render the compact tier (no countdowns, no arrows).
-     * @returns the chip elements.
-     */
-    const buildChips = (text, snapshot, error, now, compact) => {
-      const chips = []
-      if (error !== undefined) {
-        chips.push(chip(DANGER, 'error', {}, [h('span', null, error === 'unauthorized' ? text.unauthorized : text.failed)], compact))
-        return chips
-      }
-      if (snapshot === undefined) {
-        chips.push(chip(NORMAL, 'loading', {}, [h('span', { style: { opacity: 0.7 } }, text.loading)], compact))
-        return chips
-      }
-      const deepseek = snapshot.deepseek
-      const minimax = snapshot.minimax
-
-      // DeepSeek carries its own severity.
-      if (deepseek?.status === 'ok' && deepseek.wallets.length > 0) {
-        const wallet = deepseek.wallets[0]
-        const label = compact ? shortMoney(wallet) : `DS ${money(wallet)}`
-        chips.push(chip(moneySeverity(wallet), 'deepseek',
-          deepseek.topUpUrl === undefined ? {} : { href: deepseek.topUpUrl, title: linkTitle(text.deepseek, text) },
-          [h('span', null, label)], compact))
-      } else if (deepseek?.status === 'unconfigured') {
-        chips.push(chip(NORMAL, 'deepseek', {}, [h('span', { style: { opacity: 0.7 } }, compact ? '—' : 'DS —')], compact))
-      } else if (deepseek?.status === 'failed') {
-        // A failed read stays on screen and carries its reason in the tooltip.
-        chips.push(chip(DANGER, 'deepseek', {}, [h('span', null, compact ? '—' : 'DS ✕')], compact))
-      }
-
-      // MiniMax carries the worst of its two windows.
-      if (minimax?.status === 'ok' && minimax.kind === 'token-plan') {
-        const model = generalModel(minimax)
-        const session = model?.session
-        const weekly = model?.weekly
-        const severity = Math.max(percentSeverity(remainingPercent(session)), percentSeverity(remainingPercent(weekly)))
-        const parts = []
-        if (compact) {
-          const sessionText = shortWindow('', session, now)
-          const weeklyText = shortWindow(text.weekShort, weekly, now)
-          if (sessionText !== undefined) parts.push(h('span', { key: 'session' }, sessionText))
-          if (weeklyText !== undefined) parts.push(h('span', { key: 'weekly' }, weeklyText))
-        } else {
-          const sessionText = windowText(text.session, session, now)
-          const weeklyText = windowText(text.weekly, weekly, now)
-          if (sessionText !== undefined) parts.push(sessionText)
-          if (weeklyText !== undefined) parts.push(weeklyText)
-        }
-        if (parts.length > 0) {
-          const children = compact ? [] : [h('span', { key: 'label' }, 'MM')]
-          parts.forEach((part, index) => {
-            if (index > 0 && !compact) children.push(h('span', { key: `sep-${index}`, style: { opacity: 0.4 } }, '·'))
-            children.push(part)
-          })
-          chips.push(chip(severity, 'minimax',
-            minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
-            children, compact))
-        }
-      } else if (minimax?.status === 'ok' && minimax.kind === 'balance') {
-        chips.push(chip(NORMAL, 'minimax',
-          minimax.topUpUrl === undefined ? {} : { href: minimax.topUpUrl, title: linkTitle(text.minimax, text) },
-          [h('span', null, `MM ${minimax.currency === 'USD' ? '$' : ''}${minimax.available}`)], compact))
-      } else if (minimax?.status === 'unconfigured') {
-        chips.push(chip(NORMAL, 'minimax', {}, [h('span', { style: { opacity: 0.7 } }, compact ? '—' : 'MM —')], compact))
-      } else if (minimax?.status === 'failed') {
-        chips.push(chip(DANGER, 'minimax', {}, [h('span', null, compact ? '—' : 'MM ✕')], compact))
-      }
-      return chips
-    }
-
-    /** Interleave chips with separators. */
-    const withSeparators = (chips) => {
-      const out = []
-      chips.forEach((item, index) => {
-        if (index > 0) out.push(h('span', { key: `gap-${index}`, style: { opacity: 0.4 } }, '·'))
-        out.push(item)
-      })
-      return out
-    }
-
-    /** The header readout: one chip per provider, in a wide and a compact tier. */
-    function BalancePill() {
-      const [snapshot, setSnapshot] = useState(undefined)
-      const [error, setError] = useState(undefined)
-      const [busy, setBusy] = useState(false)
-      const [now, setNow] = useState(() => Date.now())
-      const [compact, setCompact] = useState(() => window.innerWidth < COMPACT_WIDTH)
-
-      // Whether the last attempt failed; the poll loop retries sooner and
-      // bypasses the Host cache while it is true.
-      const failedRef = useRef(false)
-
-      const load = useCallback(async (force) => {
-        setBusy(true)
-        try {
-          const response = await fetch(`/api/balance/snapshot${force === true ? '?refresh=1' : ''}`, {
-            credentials: 'same-origin',
-            headers: { accept: 'application/json' },
-          })
-          if (response.status === 401 || response.status === 403) {
-            setError('unauthorized')
-            failedRef.current = true
-            return false
-          }
-          if (!response.ok) {
-            setError('failed')
-            failedRef.current = true
-            return false
-          }
-          setError(undefined)
-          const value = await response.json()
-          setSnapshot(value)
-          setNow(Date.now())
-          // A provider-level failure also deserves the faster retry.
-          failedRef.current = value?.deepseek?.status === 'failed' || value?.minimax?.status === 'failed'
-          return true
-        } catch {
-          setError('failed')
-          failedRef.current = true
-          return false
-        } finally {
-          setBusy(false)
-        }
-      }, [])
-
-      useEffect(() => {
-        // The header width follows the viewport, rotation included.
-        const measure = () => { setCompact(window.innerWidth < COMPACT_WIDTH) }
-        measure()
-        window.addEventListener('resize', measure)
-        return () => { window.removeEventListener('resize', measure) }
-      }, [])
-
-      useEffect(() => {
-        let timer = 0
-        let cancelled = false
-        // One attempt per turn: a failed read retries in RETRY_MS and forces a
-        // fresh provider read, a good one waits POLL_MS.
-        const tick = async () => {
-          await load(failedRef.current)
-          if (cancelled) return
-          timer = setTimeout(tick, failedRef.current ? RETRY_MS : POLL_MS)
-        }
-        tick()
-        // Countdowns move on their own between refresh requests.
-        const clockTimer = setInterval(() => { setNow(Date.now()) }, 30_000)
-        return () => {
-          cancelled = true
-          clearTimeout(timer)
-          clearInterval(clockTimer)
-        }
-      }, [load])
-
-      const text = language()
-      const refresh = h('button', {
-        key: 'refresh',
+    function RefreshButton({ text, busy }) {
+      return h('button', {
         type: 'button',
         onClick: () => { load(true) },
         disabled: busy,
@@ -448,32 +393,153 @@ window.__ModuleLoader__.load({
           cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.5 : 1,
         },
       }, '⟳')
+    }
 
-      const chips = buildChips(text, snapshot, error, now, compact)
-
+    /** Chat-header readout. */
+    function BalancePill({ sessionId, modelDirectories }) {
+      const { snapshot, error, busy, now } = useBalance()
+      const compact = useCompact()
+      const text = language()
+      const selection = useCurrentModel(sessionId, modelDirectories)
+      const current = providerForSelection(selection)
+      const ids = compact ? (current === undefined ? [] : [current]) : PROVIDERS
+      const chips = ids.map(id => chip(id, snapshot?.[id], text, now, compact, true, false))
+      const title = compact && current !== undefined
+        ? describeProvider(current, snapshot?.[current], text, now)
+        : PROVIDERS.map(id => describeProvider(id, snapshot?.[id], text, now)).join('\n')
       return h('div', {
-        title: describe(snapshot, text, now),
-        'aria-label': `${text.deepseek} / ${text.minimax}`,
+        title: error !== undefined ? (error === 'unauthorized' ? text.unauthorized : text.failed) : compact && current === undefined ? text.noMapping : title,
+        'aria-label': text.balances,
         style: {
           display: 'inline-flex', alignItems: 'center', gap: compact ? 3 : 6,
-          flex: '0 1 auto', minWidth: 0, maxWidth: '100%',
-          // A header too narrow for even the compact tier truncates instead of clipping mid-glyph.
-          overflow: 'hidden', textOverflow: 'ellipsis',
+          flex: '0 1 auto', minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis',
           padding: 0, margin: '0 2px', color: 'inherit',
           font: 'inherit', fontSize: 12, lineHeight: '20px', whiteSpace: 'nowrap',
         },
-      }, ...withSeparators(chips), ...(compact ? [] : [refresh]))
+      },
+        ...(error !== undefined
+          ? [h('span', { key: 'error', style: { color: LOOK[DANGER].color } }, error === 'unauthorized' ? text.unauthorized : text.failed)]
+          : snapshot === undefined
+            ? [h('span', { key: 'loading', style: { opacity: 0.7 } }, text.loading)]
+            : compact && current === undefined
+              ? [h('span', { key: 'unknown', style: { opacity: 0.7 } }, '—')]
+              : chips),
+        ...(compact ? [] : [h(RefreshButton, { key: 'refresh', text, busy })]),
+      )
+    }
+
+    /** Read the staged model from the composer until a blank Session gets a binding. */
+    const useDomCurrentModel = () => {
+      const [selection, setSelection] = useState(undefined)
+      useEffect(() => {
+        const read = () => {
+          const element = document.querySelector('[data-slot="conversation.input.model"] [data-provider-id][data-model-id]')
+            ?? document.querySelector('[data-provider-id][data-model-id]')
+          const provider = element?.getAttribute('data-provider-id')
+          const model = element?.getAttribute('data-model-id')
+          setSelection(previous => previous?.provider === provider && previous?.model === model ? previous : { provider, model })
+        }
+        read()
+        const observer = new MutationObserver(read)
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-provider-id', 'data-model-id'] })
+        return () => { observer.disconnect() }
+      }, [])
+      return selection
+    }
+
+    /** New Session has no Session header row; use the resident leading seat on phones. */
+    function LeadingBalancePill() {
+      const { snapshot, error, now } = useBalance()
+      const compact = useCompact()
+      const text = language()
+      const selection = useDomCurrentModel()
+      const current = providerForSelection(selection)
+      const [hasSessionHeader, setHasSessionHeader] = useState(() =>
+        document.querySelector('[data-slot="conversation.session.header.actions"]') !== null)
+      useEffect(() => {
+        const check = () => { setHasSessionHeader(document.querySelector('[data-slot="conversation.session.header.actions"]') !== null) }
+        check()
+        const observer = new MutationObserver(check)
+        observer.observe(document.body, { subtree: true, childList: true })
+        return () => { observer.disconnect() }
+      }, [])
+      if (!compact || hasSessionHeader) return null
+      return h('div', {
+        title: error !== undefined ? text.failed : current === undefined ? text.noMapping : describeProvider(current, snapshot?.[current], text, now),
+        'aria-label': text.balances,
+        style: {
+          display: 'inline-flex', alignItems: 'center', gap: 3, flex: '0 1 auto',
+          minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis',
+          color: 'inherit', font: 'inherit', fontSize: 12, lineHeight: '20px', whiteSpace: 'nowrap',
+        },
+      },
+        ...(error !== undefined
+          ? [h('span', { key: 'error', style: { color: LOOK[DANGER].color } }, text.failed)]
+          : snapshot === undefined
+            ? [h('span', { key: 'loading', style: { opacity: 0.7 } }, text.loading)]
+            : current === undefined
+              ? [h('span', { key: 'unknown', style: { opacity: 0.7 } }, '—')]
+              : [chip(current, snapshot?.[current], text, now, true, false, false)]),
+      )
+    }
+
+    /** Sidebar footer: all providers, independent of the selected model. */
+    function SidebarBalances({ wide }) {
+      const { snapshot, error, now } = useBalance()
+      const text = language()
+      if (!wide) {
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' } },
+          ...PROVIDERS.map(id => {
+            const provider = snapshot?.[id]
+            const severity = severityOf(id, provider)
+            const look = LOOK[severity]
+            const style = {
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              width: 20, height: 20, borderRadius: 999, border: 0,
+              background: look.background, color: look.color,
+              font: 'inherit', fontSize: 9, fontWeight: 600, textDecoration: 'none',
+            }
+            const label = SHORT[id]
+            const title = describeProvider(id, provider, text, now)
+            return provider?.topUpUrl === undefined
+              ? h('span', { key: id, style, title }, label)
+              : h('a', { key: id, href: provider.topUpUrl, target: '_blank', rel: 'noopener noreferrer', style, title }, label)
+          }),
+        )
+      }
+      return h('div', {
+        title: error === 'unauthorized' ? text.unauthorized : error === 'failed' ? text.failed : PROVIDERS.map(id => describeProvider(id, snapshot?.[id], text, now)).join('\n'),
+        style: {
+          display: 'flex', alignItems: 'center', gap: 4, flex: '1 1 100%', minWidth: 0,
+          boxSizing: 'border-box', padding: '4px 6px', overflow: 'hidden',
+        },
+      },
+        ...(error !== undefined
+          ? [h('span', { key: 'error', style: { color: LOOK[DANGER].color, fontSize: 11 } }, error === 'unauthorized' ? text.unauthorized : text.failed)]
+          : snapshot === undefined
+            ? [h('span', { key: 'loading', style: { opacity: 0.7, fontSize: 11 } }, text.loading)]
+            : PROVIDERS.map(id => chip(id, snapshot?.[id], text, now, true, true, true))),
+      )
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'modelDirectories'],
       apply(ctx) {
-        // The Session header row next to the title: the main-surface readout.
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
           name: 'conversation.session.header.actions',
           id: 'provider-balance',
           order: 80,
+          inject: () => ({ modelDirectories: ctx.modelDirectories }),
         }, BalancePill))
+        ctx.slots.inject('conversation.header.leading', () => ctx.slots.register({
+          name: 'conversation.header.leading',
+        }, LeadingBalancePill))
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'provider-balances',
+          order: 50,
+          label: () => language().balances,
+        }, SidebarBalances))
       },
     }
   },

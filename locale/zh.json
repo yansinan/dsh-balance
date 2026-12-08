@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "余额与额度",
-    "description": "在对话标题行显示 DeepSeek API 余额与 MiniMax Token Plan 额度（当期 5 小时窗口与本周窗口）。",
+    "description": "在对话标题行和侧栏显示 DeepSeek 余额、MiniMax Token Plan 额度与 StepFun 订阅 Credits。",
     "detail": "docs/DETAIL.md"
   }
 }

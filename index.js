@@ -37,6 +37,10 @@ let preferredHost
 /** DeepSeek's Platform top-up page. */
 const DEEPSEEK_TOP_UP_URL = 'https://platform.deepseek.com/top_up'
 
+/** StepFun Step Plan usage and account pages (international platform). */
+const STEPFUN_USAGE_URL = 'https://api.stepfun.ai/step_plan/v1/usage'
+const STEPFUN_TOP_UP_URL = 'https://platform.stepfun.ai/account-overview'
+
 /** MiniMax console page that manages the plan (upgrade, renewal, top-up). */
 const MINIMAX_PLAN_URL = 'https://platform.minimaxi.com/console/plan'
 const MINIMAX_PLAN_URL_GLOBAL = 'https://platform.minimax.io/console/plan'
@@ -46,6 +50,9 @@ const DEEPSEEK_KEY_REFS = ['DEEPSEEK_API_KEY']
 
 /** Credential references that may hold the MiniMax key. */
 const MINIMAX_KEY_REFS = ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_SUBSCRIPTION_KEY']
+
+/** Credential references that may hold the StepFun Step Plan key. */
+const STEPFUN_KEY_REFS = ['STEPFUN_API_KEY', 'STEP_API_KEY']
 
 /** How long a fetched snapshot stays fresh. */
 const CACHE_MS = 60_000
@@ -124,6 +131,7 @@ const GATEWAY_BASE = (process.env.DSH_BALANCE_GATEWAY
 /** Provider route on that gateway (nginx strips the prefix before LiteLLM sees it). */
 const GATEWAY_MINIMAX_PATH = '/quota/minimax'
 const GATEWAY_DEEPSEEK_PATH = '/balance/deepseek'
+const GATEWAY_STEPFUN_PATH = '/quota/stepfun'
 
 /** Read one JSON document from the gateway. */
 async function fetchGatewayJson(path) {
@@ -200,6 +208,35 @@ function describeFailure(error) {
   return message.replace(/Bearer\s+\S+/gi, 'Bearer ***')
 }
 
+/** StepFun subscription quota payload in the shape the Client renders. */
+function parseStepfun(body) {
+  const buckets = Array.isArray(body?.quota?.credit_buckets) ? body.quota.credit_buckets : []
+  const bucket = buckets.find(entry => entry?.type === 'subscription') ?? buckets[0]
+  if (bucket === undefined) return undefined
+  const total = Number(bucket.total)
+  const remaining = Number(bucket.remaining)
+  const usedPercent = Number(bucket.used_percent)
+  const remainingPercent = Number.isFinite(usedPercent)
+    ? Math.max(0, Math.min(100, 100 - usedPercent))
+    : Number.isFinite(total) && total > 0 && Number.isFinite(remaining)
+      ? Math.max(0, Math.min(100, (remaining / total) * 100))
+      : undefined
+  if (remainingPercent === undefined) return undefined
+  const resetMs = Number(bucket.resets_at_ms)
+  const expiresMs = Number(bucket.expires_at_ms ?? body?.plan?.subscription?.expires_at_ms)
+  return {
+    status: 'ok',
+    kind: 'subscription',
+    topUpUrl: STEPFUN_TOP_UP_URL,
+    planName: String(body?.plan?.name ?? ''),
+    totalCredits: String(bucket.total ?? ''),
+    remainingCredits: String(bucket.remaining ?? ''),
+    remainingPercent,
+    resetAt: Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs).toISOString() : undefined,
+    expiresAt: Number.isFinite(expiresMs) && expiresMs > 0 ? new Date(expiresMs).toISOString() : undefined,
+  }
+}
+
 /** Read the DeepSeek balance: the local credential first, the gateway second. */
 async function deepseekBalance(ctx) {
   const reasons = []
@@ -220,6 +257,33 @@ async function deepseekBalance(ctx) {
   try {
     const { status, body } = await fetchGatewayJson(GATEWAY_DEEPSEEK_PATH)
     const parsed = status === 200 ? parseDeepseek(body) : undefined
+    if (parsed !== undefined) return { ...parsed, source: 'gateway' }
+    reasons.push(`gateway:http-${status}`)
+  } catch (error) {
+    reasons.push(`gateway:${describeFailure(error)}`)
+  }
+  return { status: 'failed', reason: reasons.join(' ') }
+}
+
+/** Read the StepFun subscription: the local credential first, the gateway second. */
+async function stepfunQuota(ctx) {
+  const reasons = []
+  const key = await firstKey(ctx, STEPFUN_KEY_REFS)
+  if (key === undefined) {
+    reasons.push('local:missing-credential')
+  } else {
+    try {
+      const { status, body } = await fetchJson(STEPFUN_USAGE_URL, key.value)
+      const parsed = status === 200 ? parseStepfun(body) : undefined
+      if (parsed !== undefined) return { ...parsed, source: 'local' }
+      reasons.push(`local:http-${status}`)
+    } catch (error) {
+      reasons.push(`local:${describeFailure(error)}`)
+    }
+  }
+  try {
+    const { status, body } = await fetchGatewayJson(GATEWAY_STEPFUN_PATH)
+    const parsed = status === 200 ? parseStepfun(body) : undefined
     if (parsed !== undefined) return { ...parsed, source: 'gateway' }
     reasons.push(`gateway:http-${status}`)
   } catch (error) {
@@ -310,9 +374,9 @@ export function apply(ctx) {
   const snapshot = async (force) => {
     const now = Date.now()
     if (!force && cached.value !== undefined && now - cached.at < cached.ttl) return cached.value
-    const [deepseek, minimax] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx)])
-    const value = { deepseek, minimax, fetchedAt: new Date().toISOString() }
-    const failed = deepseek.status === 'failed' || minimax.status === 'failed'
+    const [deepseek, minimax, stepfun] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx), stepfunQuota(ctx)])
+    const value = { deepseek, minimax, stepfun, fetchedAt: new Date().toISOString() }
+    const failed = deepseek.status === 'failed' || minimax.status === 'failed' || stepfun.status === 'failed'
     cached = { at: now, ttl: failed ? FAILED_CACHE_MS : CACHE_MS, value }
     return value
   }
