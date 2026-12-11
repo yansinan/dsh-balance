@@ -26,6 +26,7 @@ window.__ModuleLoader__.load({
         deepseek: 'DeepSeek 余额',
         minimax: 'MiniMax 额度',
         stepfun: 'StepFun 订阅额度',
+        qwen: 'Qwen Token Plan 额度',
         session: '5h',
         weekly: '周',
         weekShort: '周',
@@ -47,6 +48,7 @@ window.__ModuleLoader__.load({
         deepseek: 'DeepSeek balance',
         minimax: 'MiniMax quota',
         stepfun: 'StepFun subscription',
+        qwen: 'Qwen Token Plan quota',
         session: '5h',
         weekly: 'week',
         weekShort: 'W',
@@ -66,8 +68,8 @@ window.__ModuleLoader__.load({
       },
     }
 
-    const PROVIDERS = ['deepseek', 'minimax', 'stepfun']
-    const SHORT = { deepseek: 'DS', minimax: 'MM', stepfun: 'SF' }
+    const PROVIDERS = ['deepseek', 'minimax', 'stepfun', 'qwen']
+    const SHORT = { deepseek: 'DS', minimax: 'MM', stepfun: 'SF', qwen: 'QW' }
     const MONEY_WARN = 5
     const MONEY_DANGER = 1
     const PERCENT_WARN = 20
@@ -276,7 +278,7 @@ window.__ModuleLoader__.load({
     }
     const sourceMark = (provider) => provider?.source === 'gateway' ? ' (gateway)' : ''
 
-    const providerTitle = (id, text) => id === 'deepseek' ? text.deepseek : id === 'minimax' ? text.minimax : text.stepfun
+    const providerTitle = (id, text) => id === 'deepseek' ? text.deepseek : id === 'minimax' ? text.minimax : id === 'stepfun' ? text.stepfun : text.qwen
 
     const describeProvider = (id, provider, text, now) => {
       if (provider === undefined) return `${providerTitle(id, text)}: ${text.loading}`
@@ -299,13 +301,20 @@ window.__ModuleLoader__.load({
           const when = left !== undefined ? `${left} ${text.resetsIn}` : at !== undefined ? `${text.reset} ${at}` : ''
           lines.push(`${text.minimax} · ${label}: ${percent.toFixed(0)}%${when === '' ? '' : ` — ${when}`}${sourceMark(provider)}`)
         }
-      } else {
+      } else if (id === 'stepfun') {
         const left = duration(provider.resetAt ?? provider.expiresAt, now)
         const at = clock(provider.resetAt ?? provider.expiresAt)
         const when = provider.resetAt !== undefined
           ? left !== undefined ? `${left} ${text.resetsIn}` : `${text.reset} ${at ?? ''}`
           : left !== undefined ? `${text.expires} ${left}` : `${text.expires} ${at ?? ''}`
         lines.push(`${text.stepfun}: ${provider.remainingPercent.toFixed(1)}% — ${credits(provider.remainingCredits)} / ${credits(provider.totalCredits)} credits${provider.planName === '' ? '' : ` · ${provider.planName}`} · ${when}${sourceMark(provider)}`)
+      } else {
+        for (const window of provider.windows ?? []) {
+          const left = duration(window.resetAt, now)
+          const at = clock(window.resetAt)
+          const when = left !== undefined ? `${left} ${text.resetsIn}` : at !== undefined ? `${text.reset} ${at}` : ''
+          lines.push(`${text.qwen} · ${window.label}: ${window.remainingPercent.toFixed(0)}%${when === '' ? '' : ` — ${when}`}${sourceMark(provider)}`)
+        }
       }
       return lines.join('\n')
     }
@@ -316,6 +325,7 @@ window.__ModuleLoader__.load({
       if (provider.includes('step') || model.includes('step')) return 'stepfun'
       if (provider.includes('deepseek') || model.includes('deepseek')) return 'deepseek'
       if (provider.includes('minimax') || ['minimax', 'cheep', 'subscripe'].some(name => model.includes(name))) return 'minimax'
+      if (provider.includes('qwen') || model.includes('qwen')) return 'qwen'
       return undefined
     }
 
@@ -356,6 +366,11 @@ window.__ModuleLoader__.load({
         const value = `${provider.remainingPercent.toFixed(0)}%${left === undefined ? '' : `↻${left}`}`
         return [compact ? value : `${SHORT[id]} ${value}`]
       }
+      if (id === 'qwen' && provider?.status === 'ok') {
+        const left = duration(provider.resetAt, now)
+        const value = `${provider.remainingPercent.toFixed(0)}%${left === undefined ? '' : `↻${left}`}`
+        return [compact ? value : `${SHORT[id]} ${value}`]
+      }
       return [compact ? '—' : `${SHORT[id]} —`]
     }
 
@@ -368,6 +383,7 @@ window.__ModuleLoader__.load({
         return `${SHORT[id]} ${values.length === 0 ? '—' : `${Math.min(...values).toFixed(0)}%`}`
       }
       if (id === 'stepfun' && provider?.status === 'ok') return `${SHORT[id]} ${provider.remainingPercent.toFixed(0)}%`
+      if (id === 'qwen' && provider?.status === 'ok') return `${SHORT[id]} ${provider.remainingPercent.toFixed(0)}%`
       return `${SHORT[id]} —`
     }
 
@@ -511,7 +527,7 @@ window.__ModuleLoader__.load({
     const SidebarProviderRow = ({ id, provider, text, now }) => {
       const severity = severityOf(id, provider)
       const look = LOOK[severity]
-      const label = id === 'deepseek' ? 'DeepSeek' : id === 'minimax' ? 'MiniMax' : 'StepFun'
+      const label = id === 'deepseek' ? 'DeepSeek' : id === 'minimax' ? 'MiniMax' : id === 'stepfun' ? 'StepFun' : 'Qwen'
       const source = provider?.source === 'gateway' ? 'gateway' : provider?.source === 'local' ? 'local' : ''
       let value = '—'
       let detail = ''
@@ -543,6 +559,13 @@ window.__ModuleLoader__.load({
           ? left === undefined ? '' : ` ↻${left}`
           : left === undefined ? '' : ` ${text.expires} ${left}`
         detail = `${credits(provider.remainingCredits)} / ${credits(provider.totalCredits)} credits${provider.planName === '' ? '' : ` · ${provider.planName}`}${when}${source === '' ? '' : ` · ${source}`}`
+      } else if (id === 'qwen' && provider?.status === 'ok') {
+        value = `${provider.remainingPercent.toFixed(0)}%`
+        const windows = (provider.windows ?? []).map(window => {
+          const left = duration(window.resetAt, now)
+          return `${window.label} ${window.remainingPercent.toFixed(0)}%${left === undefined ? '' : ` ↻${left}`}`
+        })
+        detail = `${windows.join(' · ')}${provider.planName === '' ? '' : ` · ${provider.planName}`}${source === '' ? '' : ` · ${source}`}`
       }
       const style = {
         display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0,

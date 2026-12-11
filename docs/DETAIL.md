@@ -1,7 +1,7 @@
 # Balance and quota
 
-Shows DeepSeek balance, MiniMax Token Plan windows and StepFun subscription
-credits in the DSH Web UI.
+Shows DeepSeek balance, MiniMax Token Plan windows, StepFun subscription
+credits and Qwen Token Plan quota in the DSH Web UI.
 
 ## What it shows
 
@@ -16,6 +16,8 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
   each with a countdown to reset.
 - **StepFun** — remaining Step Plan subscription credits as a percentage; the
   tooltip also shows remaining/total credits, plan name and expiry.
+- **Qwen** — QwenCloud personal Token Plan windows (5-hour, weekly or monthly),
+  with reset countdowns.
 
 On a phone (under 720 px) the header shows only the current model and its
 provider's remaining amount, for example `V4.1-Flash · ¥16.1` or
@@ -49,6 +51,7 @@ no local key is configured (or the direct call fails), the Host asks
 | MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
 | MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` | — |
 | StepFun (Step Plan) | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
+| Qwen (Token Plan) | `POST https://cs-data.qwencloud.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` |
 
 The Host half owns the credentials and performs the requests; the browser only
 receives the resulting numbers through `/api/balance/snapshot`, authorized by the
@@ -62,6 +65,8 @@ The bundle reads the DSH credential store:
 - DeepSeek: `DEEPSEEK_API_KEY`
 - MiniMax: `MINIMAX_API_KEY`, then `MINIMAX_CN_API_KEY`, then `MINIMAX_SUBSCRIPTION_KEY`
 - StepFun: `STEPFUN_API_KEY`, then `STEP_API_KEY`
+- Qwen: `QWEN_CLOUD_COOKIE` / `QWEN_CONSOLE_COOKIE` / `ALIBABA_TOKEN_PLAN_COOKIE`,
+  plus optional `QWEN_CLOUD_SEC_TOKEN` / `QWEN_CONSOLE_SEC_TOKEN`
 
 Add them under `refs:` in `$DSH_HOME/.credentials.yaml`, or leave them unset and
 use the gateway fallback. A MiniMax key belongs to exactly one platform; the
@@ -78,6 +83,8 @@ international hosts before the Chinese ones.
 | MiniMax window remaining | 0% | red (critical) |
 | StepFun subscription remaining | 20% or less | amber (warning) |
 | StepFun subscription remaining | 0% | red (critical) |
+| Qwen window remaining | 20% or less | amber (warning) |
+| Qwen window remaining | 0% | red (critical) |
 
 Each readout is tinted and bolded independently, so one provider's critical
 state never changes another provider's colour.
@@ -89,7 +96,9 @@ state never changes another provider's colour.
 - MiniMax reports usage per model family; the readout shows the `general`
   family (text and image models). Video models are not shown.
 - StepFun reports subscription credits, not currency.
+- Qwen personal Token Plan quota requires a console session cookie; the
+  inference API key cannot read it. Cookies expire and must be re-exported.
 - The mobile header maps `step*` to StepFun, `deepseek*` to DeepSeek and
-  `minimax`/`cheep`/`subscripe` to MiniMax. Unknown models show no quota rather
-  than guessing.
+  `minimax`/`cheep`/`subscripe` to MiniMax and `qwen*` to Qwen. Unknown models
+  show no quota rather than guessing.
 - The readouts are Web UI surfaces, so a headless profile shows nothing.

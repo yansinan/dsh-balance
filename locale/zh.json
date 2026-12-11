@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "余额与额度",
-    "description": "在对话标题行和侧栏显示 DeepSeek 余额、MiniMax Token Plan 额度与 StepFun 订阅 Credits。",
+    "description": "在对话标题行和侧栏显示 DeepSeek 余额、MiniMax Token Plan 额度、StepFun 订阅 Credits 与 Qwen Token Plan 额度。",
     "detail": "docs/DETAIL.md"
   }
 }

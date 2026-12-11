@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Balance and quota",
-    "description": "Shows DeepSeek balance, MiniMax Token Plan windows and StepFun subscription credits in the chat header and sidebar.",
+    "description": "Shows DeepSeek balance, MiniMax Token Plan windows, StepFun subscription credits and Qwen Token Plan quota in the chat header and sidebar.",
     "detail": "docs/DETAIL.md"
   }
 }

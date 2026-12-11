@@ -41,6 +41,11 @@ const DEEPSEEK_TOP_UP_URL = 'https://platform.deepseek.com/top_up'
 const STEPFUN_USAGE_URL = 'https://api.stepfun.ai/step_plan/v1/usage'
 const STEPFUN_TOP_UP_URL = 'https://platform.stepfun.ai/account-overview'
 
+/** QwenCloud personal Token Plan console quota (cookie-authenticated). */
+const QWEN_CONSOLE_URL = 'https://cs-data.qwencloud.com/data/api.json'
+const QWEN_CONSOLE_API = 'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage'
+const QWEN_TOP_UP_URL = 'https://home.qwencloud.com/analytics/token-plan/individual'
+
 /** MiniMax console page that manages the plan (upgrade, renewal, top-up). */
 const MINIMAX_PLAN_URL = 'https://platform.minimaxi.com/console/plan'
 const MINIMAX_PLAN_URL_GLOBAL = 'https://platform.minimax.io/console/plan'
@@ -53,6 +58,10 @@ const MINIMAX_KEY_REFS = ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_SUBS
 
 /** Credential references that may hold the StepFun Step Plan key. */
 const STEPFUN_KEY_REFS = ['STEPFUN_API_KEY', 'STEP_API_KEY']
+
+/** Qwen quota uses a console session cookie, not the inference API key. */
+const QWEN_COOKIE_REFS = ['QWEN_CLOUD_COOKIE', 'QWEN_CONSOLE_COOKIE', 'ALIBABA_TOKEN_PLAN_COOKIE']
+const QWEN_SEC_TOKEN_REFS = ['QWEN_CLOUD_SEC_TOKEN', 'QWEN_CONSOLE_SEC_TOKEN', 'ALIBABA_TOKEN_PLAN_SEC_TOKEN']
 
 /** How long a fetched snapshot stays fresh. */
 const CACHE_MS = 60_000
@@ -132,6 +141,7 @@ const GATEWAY_BASE = (process.env.DSH_BALANCE_GATEWAY
 const GATEWAY_MINIMAX_PATH = '/quota/minimax'
 const GATEWAY_DEEPSEEK_PATH = '/balance/deepseek'
 const GATEWAY_STEPFUN_PATH = '/quota/stepfun'
+const GATEWAY_QWEN_PATH = '/quota/qwen'
 
 /** Read one JSON document from the gateway. */
 async function fetchGatewayJson(path) {
@@ -153,6 +163,140 @@ async function fetchGatewayJson(path) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** POST a form document through the gateway (Qwen's console API uses form encoding). */
+async function fetchGatewayForm(path, form) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    const response = await fetch(`${GATEWAY_BASE}${path}`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+    })
+    const text = await response.text()
+    let body
+    try { body = JSON.parse(text) } catch { body = undefined }
+    return { status: response.status, body }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Build the QwenCloud console form shared by direct and gateway calls. */
+function qwenConsoleForm(secToken = '') {
+  const params = JSON.stringify({
+    Api: QWEN_CONSOLE_API,
+    V: '1.0',
+    Data: {
+      commodityCode: 'sfm_tokenplansolo_public_intl',
+      cornerstoneParam: {
+        console: 'ONE_CONSOLE',
+        consoleSite: 'QWENCLOUD',
+        domain: 'home.qwencloud.com',
+        productCode: 'p_efm',
+        protocol: 'V2',
+        xsp_lang: 'en-US',
+      },
+    },
+  })
+  return new URLSearchParams({
+    product: 'sfm_bailian',
+    action: 'IntlBroadScopeAspnGateway',
+    sec_token: secToken,
+    region: 'ap-southeast-1',
+    params,
+  })
+}
+
+/** Call QwenCloud's console quota endpoint with a browser session cookie. */
+async function fetchQwenConsole(cookie, secToken) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    const url = `${QWEN_CONSOLE_URL}?product=sfm_bailian&action=IntlBroadScopeAspnGateway&api=${encodeURIComponent(QWEN_CONSOLE_API)}`
+    const response = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie,
+        origin: 'https://home.qwencloud.com',
+        referer: 'https://home.qwencloud.com/',
+      },
+      body: qwenConsoleForm(secToken).toString(),
+    })
+    const text = await response.text()
+    let body
+    try { body = JSON.parse(text) } catch { body = undefined }
+    return { status: response.status, body }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Unwrap and normalize QwenCloud's personal Token Plan usage windows. */
+function parseQwenUsage(body) {
+  const envelope = body?.data?.DataV2?.data
+  if (envelope?.code !== 'SUCCESS' || envelope?.success !== true) return undefined
+  const usage = envelope.data
+  if (usage === null || typeof usage !== 'object') return undefined
+  const windows = []
+  for (const [prefix, label] of [['5Hour', '5h'], ['1Week', 'week'], ['1Month', 'month']]) {
+    const raw = Number(usage[`per${prefix}Percentage`])
+    if (!Number.isFinite(raw)) continue
+    const usedPercent = raw > 1 ? raw : raw * 100
+    const resetMs = Number(usage[`per${prefix}ResetTime`])
+    windows.push({
+      label,
+      remainingPercent: Math.max(0, Math.min(100, 100 - usedPercent)),
+      resetAt: Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs).toISOString() : undefined,
+    })
+  }
+  if (windows.length === 0) return undefined
+  const remainingPercent = Math.min(...windows.map(window => window.remainingPercent))
+  const nextReset = windows.map(window => window.resetAt).filter(value => value !== undefined).sort()[0]
+  return {
+    status: 'ok',
+    kind: 'token-plan',
+    topUpUrl: QWEN_TOP_UP_URL,
+    planName: 'Qwen Token Plan',
+    windows,
+    remainingPercent,
+    resetAt: nextReset,
+  }
+}
+
+/** Qwen quota: a local console cookie first, the gateway's cookie second. */
+async function qwenQuota(ctx) {
+  const reasons = []
+  const cookie = await firstKey(ctx, QWEN_COOKIE_REFS)
+  const secToken = await firstKey(ctx, QWEN_SEC_TOKEN_REFS)
+  if (cookie === undefined) {
+    reasons.push('local:missing-console-cookie')
+  } else {
+    try {
+      const { status, body } = await fetchQwenConsole(cookie.value, secToken?.value)
+      const parsed = status === 200 ? parseQwenUsage(body) : undefined
+      if (parsed !== undefined) return { ...parsed, source: 'local' }
+      reasons.push(`local:http-${status}`)
+    } catch (error) {
+      reasons.push(`local:${describeFailure(error)}`)
+    }
+  }
+  try {
+    const { status, body } = await fetchGatewayForm(GATEWAY_QWEN_PATH, qwenConsoleForm(secToken?.value))
+    const parsed = status === 200 ? parseQwenUsage(body) : undefined
+    if (parsed !== undefined) return { ...parsed, source: 'gateway' }
+    reasons.push(`gateway:http-${status}`)
+    if (status === 404 && cookie === undefined) return { status: 'unconfigured', reason: 'console-auth-required' }
+  } catch (error) {
+    reasons.push(`gateway:${describeFailure(error)}`)
+  }
+  return { status: 'failed', reason: reasons.join(' ') }
 }
 
 /** DeepSeek balance payload in the shape the Client renders, from either source. */
@@ -374,9 +518,9 @@ export function apply(ctx) {
   const snapshot = async (force) => {
     const now = Date.now()
     if (!force && cached.value !== undefined && now - cached.at < cached.ttl) return cached.value
-    const [deepseek, minimax, stepfun] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx), stepfunQuota(ctx)])
-    const value = { deepseek, minimax, stepfun, fetchedAt: new Date().toISOString() }
-    const failed = deepseek.status === 'failed' || minimax.status === 'failed' || stepfun.status === 'failed'
+    const [deepseek, minimax, stepfun, qwen] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx), stepfunQuota(ctx), qwenQuota(ctx)])
+    const value = { deepseek, minimax, stepfun, qwen, fetchedAt: new Date().toISOString() }
+    const failed = deepseek.status === 'failed' || minimax.status === 'failed' || stepfun.status === 'failed' || qwen.status === 'failed'
     cached = { at: now, ttl: failed ? FAILED_CACHE_MS : CACHE_MS, value }
     return value
   }
