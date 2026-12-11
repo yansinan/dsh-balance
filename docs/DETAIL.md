@@ -122,7 +122,10 @@ state never changes another provider's colour.
   ~14 MB RSS), runs unprivileged with `cap_drop: ALL` and a read-only rootfs,
   preserves form encoding, and never returns or logs the Cookie. LiteLLM only
   forwards to it, so `config.yaml` hot-reloads without a restart.
-- The mobile header maps `step*` to StepFun, `deepseek*` to DeepSeek and
-  `minimax`/`cheep`/`subscripe` to MiniMax and `qwen*` to Qwen. Unknown models
-  show no quota rather than guessing.
 - The readouts are Web UI surfaces, so a headless profile shows nothing.
+
+- Provider mapping uses `MODEL_ALIASES` (normalized aliases) then substring
+  fallback. Aliases: DeepSeek `deepseek` / `deepseek-flash` / `DeepSeek-V4 Flash`;
+  MiniMax `minimax` / `MiniMax.Subscripe` / `subscripe` / `cheep`; StepFun
+  `stepfun` / `step` / `step-5`; Qwen `qwen` / `QWEN4` / `qwen4-max` / `AUTO`.
+  Unknown models render `—` rather than guessing.

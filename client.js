@@ -320,12 +320,35 @@ window.__ModuleLoader__.load({
       return lines.join('\n')
     }
 
+    /**
+     * Model aliases seen in DSH pickers, mapped to the provider they bill.
+     * Keys are normalized: lowercase, and any run of space, dot, underscore or
+     * middle dot turns into a single dash.
+     */
+    const MODEL_ALIASES = {
+      deepseek: ['deepseek', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-1-flash'],
+      minimax: ['minimax', 'minimax-subscripe', 'subscripe', 'cheep', 'minimax-m'],
+      stepfun: ['stepfun', 'step', 'step-5', 'step-5-max'],
+      qwen: ['qwen', 'qwen4', 'qwen4-max', 'auto'],
+    }
+
+    /** Normalize a provider id or model id so aliases compare predictably. */
+    const normalizeModelKey = (value) => String(value ?? '')
+      .toLowerCase()
+      .replace(/[\s_.·]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+
     const providerForSelection = (selection) => {
-      const provider = String(selection?.provider ?? '').toLowerCase()
-      const model = String(selection?.model ?? '').toLowerCase()
-      if (provider.includes('step') || model.includes('step')) return 'stepfun'
+      const provider = normalizeModelKey(selection?.provider)
+      const model = normalizeModelKey(selection?.model)
+      for (const [id, aliases] of Object.entries(MODEL_ALIASES)) {
+        if (aliases.includes(provider) || aliases.includes(model)) return id
+      }
+      // Fall back to substrings for ids nobody has aliased yet.
+      if (provider.includes('step') || model.includes('step-')) return 'stepfun'
       if (provider.includes('deepseek') || model.includes('deepseek')) return 'deepseek'
-      if (provider.includes('minimax') || ['minimax', 'cheep', 'subscripe'].some(name => model.includes(name))) return 'minimax'
+      if (provider.includes('minimax') || model.includes('subscripe') || model.includes('cheep')) return 'minimax'
       if (provider.includes('qwen') || model.includes('qwen')) return 'qwen'
       return undefined
     }
