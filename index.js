@@ -511,20 +511,7 @@ function parseStepfun(body) {
 /** Read the DeepSeek balance: the local credential first, the gateway second. */
 async function deepseekBalance(ctx) {
   const reasons = []
-  const key = await firstKey(ctx, DEEPSEEK_KEY_REFS)
-  if (key === undefined) {
-    reasons.push('local:missing-credential')
-  } else {
-    try {
-      const { status, body } = await fetchJson(DEEPSEEK_BALANCE_URL, key.value)
-      const parsed = status === 200 ? parseDeepseek(body) : undefined
-      if (parsed !== undefined) return { ...parsed, source: 'local' }
-      reasons.push(`local:http-${status}`)
-    } catch (error) {
-      reasons.push(`local:${describeFailure(error)}`)
-    }
-  }
-  // The gateway holds its own key, so a host without one still shows the balance.
+  // The gateway is the primary source so all four providers read the same way.
   try {
     const { status, body } = await fetchGatewayJson(GATEWAY_DEEPSEEK_PATH)
     const parsed = status === 200 ? parseDeepseek(body) : undefined
@@ -532,6 +519,20 @@ async function deepseekBalance(ctx) {
     reasons.push(`gateway:http-${status}`)
   } catch (error) {
     reasons.push(`gateway:${describeFailure(error)}`)
+  }
+
+  const key = await firstKey(ctx, DEEPSEEK_KEY_REFS)
+  if (key === undefined) {
+    reasons.push('local:missing-credential')
+    return { status: 'unconfigured', reason: reasons.join(' ') }
+  }
+  try {
+    const { status, body } = await fetchJson(DEEPSEEK_BALANCE_URL, key.value)
+    const parsed = status === 200 ? parseDeepseek(body) : undefined
+    if (parsed !== undefined) return { ...parsed, source: 'local' }
+    reasons.push(`local:http-${status}`)
+  } catch (error) {
+    reasons.push(`local:${describeFailure(error)}`)
   }
   return { status: 'failed', reason: reasons.join(' ') }
 }

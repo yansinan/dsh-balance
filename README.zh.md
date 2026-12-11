@@ -1,3 +1,6 @@
+四家提供方现在都**统一走 LiteLLM 网关优先**，只有网关答不上来时，才回落到
+本地密钥 / 本机 Cookie / 官方 CLI。这样四家用同一条代码路径，凭据也只需在网关一处更新。
+
 # dsh-balance-readout
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）Web UI 里显示

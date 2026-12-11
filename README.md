@@ -86,6 +86,9 @@ StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h
 Each readout is a link to that provider's top-up or account page. Hovering shows
 the full figures, reset/expiry time and data source; `⟳` forces a refresh.
 
+Every provider now resolves through the LiteLLM gateway first, falling back to a
+local key or the CLI only when the gateway cannot answer.
+
 ## Warning colours
 
 Each provider carries its own warning state:

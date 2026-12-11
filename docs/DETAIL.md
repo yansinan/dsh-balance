@@ -1,3 +1,8 @@
+Every provider reads the LiteLLM gateway first (`/balance/deepseek`,
+`/quota/minimax`, `/quota/stepfun`, `/quota/qwen`) and falls back to a local
+credential or the official CLI only when the gateway cannot answer. One code
+path for four providers, one place to refresh a credential.
+
 # Balance and quota
 
 Shows DeepSeek balance, MiniMax Token Plan windows, StepFun subscription
