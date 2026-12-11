@@ -15,7 +15,7 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
 - **MiniMax**（`MM`）—— 当期 5 小时窗口与本周窗口的剩余百分比，各带重置倒计时。
 - **StepFun**（`SF`）—— Step Plan 订阅 Credits 剩余百分比；悬停可看到剩余/总量 Credits、
   套餐名称与到期时间。
-- **Qwen**（`QW`）—— QwenCloud 个人 Token Plan 的 5 小时、周或月度窗口，带重置倒计时。
+- **Qwen**（`QW`）—— 千问国内平台 个人 Token Plan 的 5 小时、周或月度窗口，带重置倒计时。
 
 宽屏标题行显示全部提供方。手机（低于 720px）只显示**当前模型 + 该提供方的余量**：
 StepFun 会话显示 `stepfun · 90%↻29d22h`，DeepSeek 会话显示 `V4.1-Flash · ¥16.1`。
@@ -55,7 +55,7 @@ StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h
 | `DS …` | `https://platform.deepseek.com/top_up` |
 | `MM …` | `https://platform.minimaxi.com/console/plan` 或 `https://platform.minimax.io/console/plan` |
 | `SF …` | `https://platform.stepfun.ai/account-overview` |
-| `QW …` | `https://home.qwencloud.com/analytics/token-plan/individual` |
+| `QW …` | `https://platform.qianwenai.com/home/analytics/token-plan/individual` |
 
 链接由 Host 端随快照返回，Client 跟着实际应答的平台走。
 
@@ -63,7 +63,7 @@ StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h
 
 - DSH 0.2.x，且使用 Web profile（`dsh web`）。
 - 余额需要 DeepSeek API Key；MiniMax 窗口需要 Token Plan Key；StepFun 订阅需要 Step Plan Key；
-  Qwen Token Plan 需要 QwenCloud 控制台会话 Cookie。Qwen 推理 Key（`sk-sp-...`）不能读额度，
+  Qwen Token Plan 需要 千问国内控制台会话 Cookie。Qwen 推理 Key（`sk-sp-...`）不能读额度，
   控制台接口要求已登录的浏览器会话。
 
 ## 安装
@@ -112,8 +112,8 @@ refs:
   DEEPSEEK_API_KEY: sk-...
   MINIMAX_API_KEY: sk-cp-...
   STEPFUN_API_KEY: sk-...
-  QWEN_CLOUD_COOKIE: "<从已登录 QwenCloud Token Plan 请求复制的 Cookie 头>"
-  QWEN_CLOUD_SEC_TOKEN: "<可选，同一控制台会话的 sec_token>"
+  BAILIAN_CONSOLE_COOKIE: "<从已登录 千问 Token Plan 请求复制的 Cookie 头>"
+  BAILIAN_CONSOLE_SECTOKEN: "<可选，同一控制台会话的 sec_token>"
 ```
 
 凭据库在每次请求时读取且有文件监听，改完不用重启。也可以不配这些 ref，全部走下面的网关兜底。
@@ -141,7 +141,7 @@ refs:
 | MiniMax（Token Plan） | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
 | MiniMax（按量付费） | `GET {host}/account/query_balance` | — |
 | StepFun（Step Plan） | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
-| Qwen（Token Plan） | `POST https://cs-data.qwencloud.com/data/api.json` + 控制台 Cookie | `POST {gateway}/quota/qwen` + 同一表单 |
+| Qwen（Token Plan） | `POST https://cs-data.qianwenai.com/data/api.json` + 控制台 Cookie | `POST {gateway}/quota/qwen` + 同一表单 |
 
 ### 网关兜底怎么配
 
@@ -180,19 +180,19 @@ general_settings:
 配好之后，主机上**一把提供方 key 都不需要**：本地读不到就走网关。
 
 Qwen 多一条 POST 路由，因为控制台接口是 form 编码。等网关的 ignored `.env` 里有了
-`QWEN_CLOUD_COOKIE`（以及可选 `QWEN_CLOUD_SEC_TOKEN`）再加：
+`BAILIAN_CONSOLE_COOKIE`（以及可选 `BAILIAN_CONSOLE_SECTOKEN`）再加：
 
 ```yaml
     - path: "/quota/qwen"
-      target: "https://cs-data.qwencloud.com/data/api.json?product=sfm_bailian&action=IntlBroadScopeAspnGateway&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage"
+      target: "https://cs-data.qianwenai.com/data/api.json?product=sfm_bailian&action=BroadScopeAspnGateway&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage"
       methods: ["POST"]
       timeout: 15
       auth: false
       headers:
-        Cookie: "os.environ/QWEN_CLOUD_COOKIE"
+        Cookie: "os.environ/BAILIAN_CONSOLE_COOKIE"
         Content-Type: "application/x-www-form-urlencoded"
-        Origin: "https://home.qwencloud.com"
-        Referer: "https://home.qwencloud.com/"
+        Origin: "https://platform.qianwenai.com"
+        Referer: "https://platform.qianwenai.com/"
 ```
 
 插件发送控制台表单，网关补会话 Cookie。本地和网关都没有 Cookie 时，Qwen 显示为
@@ -229,7 +229,7 @@ npm publish
 - MiniMax 按模型族报告用量，读数只展示 `general`（文本与图片模型），不含视频模型。
 - StepFun 返回的是订阅 Credits，不是货币；悬停显示剩余与总量 Credits。
 - Qwen 个人 Token Plan 额度需要控制台会话 Cookie，推理 Key 读不到；Cookie 会过期，
-  提示登录失效时需要重新导出 `QWEN_CLOUD_COOKIE`。
+  提示登录失效时需要重新导出 `BAILIAN_CONSOLE_COOKIE`。
 - 手机顶栏的模型映射：`step*` → StepFun，`deepseek*` → DeepSeek，
   `minimax`/`cheep`/`subscripe` → MiniMax，`qwen*` → Qwen；未知模型不猜，显示 `—`。
 - 这是 Web UI 界面元素，headless profile 里不会显示。

@@ -16,7 +16,7 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
   Token Plan windows, each with a countdown to its reset.
 - **StepFun** (`SF`) — remaining Step Plan subscription credits, as a percentage
   of the plan total; the tooltip also shows credits, plan name and expiry.
-- **Qwen** (`QW`) — QwenCloud personal Token Plan windows (5-hour, weekly or
+- **Qwen** (`QW`) — Qianwen personal Token Plan windows (5-hour, weekly or
   monthly, depending on what the console returns), with reset countdowns.
 
 The wide chat header shows every provider. On a phone (under 720 px) it shows
@@ -61,7 +61,7 @@ Countdowns update every 30 seconds.
 | `DS …` | `https://platform.deepseek.com/top_up` |
 | `MM …` | `https://platform.minimaxi.com/console/plan` or `https://platform.minimax.io/console/plan` |
 | `SF …` | `https://platform.stepfun.ai/account-overview` |
-| `QW …` | `https://home.qwencloud.com/analytics/token-plan/individual` |
+| `QW …` | `https://platform.qianwenai.com/home/analytics/token-plan/individual` |
 
 The Host reports the URLs in the snapshot, so the Client follows whichever
 platform answered the quota query.
@@ -70,7 +70,7 @@ platform answered the quota query.
 
 - DSH 0.2.x with a Web profile (`dsh web`).
 - A DeepSeek API key for the balance, a MiniMax Token Plan key for the windows,
-  a StepFun Step Plan key for the subscription, and a QwenCloud console session
+  a StepFun Step Plan key for the subscription, and a Qianwen console session
   cookie for Qwen Token Plan quota. The Qwen inference key (`sk-sp-...`) cannot
   read quota; the console API requires a logged-in browser session.
 
@@ -123,8 +123,8 @@ refs:
   DEEPSEEK_API_KEY: sk-...
   MINIMAX_API_KEY: sk-cp-...
   STEPFUN_API_KEY: sk-...
-  QWEN_CLOUD_COOKIE: "<Cookie header from a logged-in QwenCloud Token Plan request>"
-  QWEN_CLOUD_SEC_TOKEN: "<optional sec_token from the same console session>"
+  BAILIAN_CONSOLE_COOKIE: "<Cookie header from a logged-in 千问 Token Plan request>"
+  BAILIAN_CONSOLE_SECTOKEN: "<optional sec_token from the same console session>"
 ```
 
 The store is read at request time and watched for edits, so a new value applies
@@ -159,7 +159,7 @@ marks gateway-sourced values with `(gateway)`.
 | MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
 | MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` | — |
 | StepFun (Step Plan) | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
-| Qwen (Token Plan) | `POST https://cs-data.qwencloud.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` with the same form body |
+| Qwen (Token Plan) | `POST https://cs-data.qianwenai.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` with the same form body |
 
 ### Gateway fallback setup
 
@@ -200,20 +200,20 @@ With that in place a host needs **no provider key at all**: the local read fails
 or is skipped, and the gateway answers.
 
 Qwen uses a fourth, POST route because its console API is form-encoded. Add it
-only after `QWEN_CLOUD_COOKIE` (and optionally `QWEN_CLOUD_SEC_TOKEN`) exists in
+only after `BAILIAN_CONSOLE_COOKIE` (and optionally `BAILIAN_CONSOLE_SECTOKEN`) exists in
 the gateway's ignored `.env`:
 
 ```yaml
     - path: "/quota/qwen"
-      target: "https://cs-data.qwencloud.com/data/api.json?product=sfm_bailian&action=IntlBroadScopeAspnGateway&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage"
+      target: "https://cs-data.qianwenai.com/data/api.json?product=sfm_bailian&action=BroadScopeAspnGateway&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage"
       methods: ["POST"]
       timeout: 15
       auth: false
       headers:
-        Cookie: "os.environ/QWEN_CLOUD_COOKIE"
+        Cookie: "os.environ/BAILIAN_CONSOLE_COOKIE"
         Content-Type: "application/x-www-form-urlencoded"
-        Origin: "https://home.qwencloud.com"
-        Referer: "https://home.qwencloud.com/"
+        Origin: "https://platform.qianwenai.com"
+        Referer: "https://platform.qianwenai.com/"
 ```
 
 The plugin sends the console form body; the gateway adds the session Cookie.
@@ -257,7 +257,7 @@ Bump `version` in `package.json` before each publish.
 - StepFun reports subscription credits, not currency; the tooltip shows the
   credit total and remaining amount.
 - Qwen personal Token Plan quota is console-authenticated. The inference key
-  cannot read it, and console cookies expire; re-export `QWEN_CLOUD_COOKIE` when
+  cannot read it, and console cookies expire; re-export `BAILIAN_CONSOLE_COOKIE` when
   the provider reports login required.
 - The mobile header maps model ids to providers: `step*` → StepFun,
   `deepseek*` → DeepSeek, `minimax`/`cheep`/`subscripe` → MiniMax, `qwen*` →

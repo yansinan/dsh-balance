@@ -41,10 +41,12 @@ const DEEPSEEK_TOP_UP_URL = 'https://platform.deepseek.com/top_up'
 const STEPFUN_USAGE_URL = 'https://api.stepfun.ai/step_plan/v1/usage'
 const STEPFUN_TOP_UP_URL = 'https://platform.stepfun.ai/account-overview'
 
-/** QwenCloud personal Token Plan console quota (cookie-authenticated). */
-const QWEN_CONSOLE_URL = 'https://cs-data.qwencloud.com/data/api.json'
+/** Mainland Qianwen personal Token Plan console quota (cookie-authenticated). */
+const QWEN_CONSOLE_URL = 'https://cs-data.qianwenai.com/data/api.json'
+const QWEN_SEC_TOKEN_URL = 'https://platform-home.qianwenai.com/tool/user/info.json'
 const QWEN_CONSOLE_API = 'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage'
-const QWEN_TOP_UP_URL = 'https://home.qwencloud.com/analytics/token-plan/individual'
+const QWEN_TOP_UP_URL = 'https://platform.qianwenai.com/home/analytics/token-plan/individual'
+const QWEN_BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 /** MiniMax console page that manages the plan (upgrade, renewal, top-up). */
 const MINIMAX_PLAN_URL = 'https://platform.minimaxi.com/console/plan'
@@ -60,8 +62,8 @@ const MINIMAX_KEY_REFS = ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_SUBS
 const STEPFUN_KEY_REFS = ['STEPFUN_API_KEY', 'STEP_API_KEY']
 
 /** Qwen quota uses a console session cookie, not the inference API key. */
-const QWEN_COOKIE_REFS = ['QWEN_CLOUD_COOKIE', 'QWEN_CONSOLE_COOKIE', 'ALIBABA_TOKEN_PLAN_COOKIE']
-const QWEN_SEC_TOKEN_REFS = ['QWEN_CLOUD_SEC_TOKEN', 'QWEN_CONSOLE_SEC_TOKEN', 'ALIBABA_TOKEN_PLAN_SEC_TOKEN']
+const QWEN_COOKIE_REFS = ['BAILIAN_CONSOLE_COOKIE', 'QWEN_CONSOLE_COOKIE', 'QWEN_CLOUD_COOKIE', 'ALIBABA_TOKEN_PLAN_COOKIE']
+const QWEN_SEC_TOKEN_REFS = ['BAILIAN_CONSOLE_SECTOKEN', 'BAILIAN_CONSOLE_SEC_TOKEN', 'QWEN_CONSOLE_SEC_TOKEN', 'QWEN_CLOUD_SEC_TOKEN']
 
 /** How long a fetched snapshot stays fresh. */
 const CACHE_MS = 60_000
@@ -194,29 +196,49 @@ function qwenConsoleForm(secToken = '') {
       commodityCode: 'sfm_tokenplansolo_public_intl',
       cornerstoneParam: {
         console: 'ONE_CONSOLE',
-        consoleSite: 'QWENCLOUD',
-        domain: 'home.qwencloud.com',
+        consoleSite: 'QIANWENAI',
+        domain: 'platform.qianwenai.com',
         productCode: 'p_efm',
         protocol: 'V2',
-        xsp_lang: 'en-US',
+        switchUserType: 3,
       },
     },
   })
   return new URLSearchParams({
     product: 'sfm_bailian',
-    action: 'IntlBroadScopeAspnGateway',
+    action: 'BroadScopeAspnGateway',
     sec_token: secToken,
-    region: 'ap-southeast-1',
+    region: 'cn-beijing',
     params,
   })
 }
 
-/** Call QwenCloud's console quota endpoint with a browser session cookie. */
-async function fetchQwenConsole(cookie, secToken) {
+/** Resolve the domestic console sec_token from the logged-in user-info endpoint. */
+async function fetchQwenSecToken(cookie) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   try {
-    const url = `${QWEN_CONSOLE_URL}?product=sfm_bailian&action=IntlBroadScopeAspnGateway&api=${encodeURIComponent(QWEN_CONSOLE_API)}`
+    const response = await fetch(QWEN_SEC_TOKEN_URL, {
+      signal: controller.signal,
+      headers: { accept: 'application/json', cookie, 'user-agent': QWEN_BROWSER_UA },
+    })
+    if (response.status !== 200) return undefined
+    const body = await response.json()
+    return typeof body?.data?.secToken === 'string' ? body.data.secToken : undefined
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Call the domestic Qianwen console quota endpoint with a browser session cookie. */
+async function fetchQwenConsole(cookie, secToken) {
+  const token = secToken ?? await fetchQwenSecToken(cookie)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    const url = `${QWEN_CONSOLE_URL}?product=sfm_bailian&action=BroadScopeAspnGateway&api=${encodeURIComponent(QWEN_CONSOLE_API)}`
     const response = await fetch(url, {
       method: 'POST',
       signal: controller.signal,
@@ -224,10 +246,11 @@ async function fetchQwenConsole(cookie, secToken) {
         accept: 'application/json',
         'content-type': 'application/x-www-form-urlencoded',
         cookie,
-        origin: 'https://home.qwencloud.com',
-        referer: 'https://home.qwencloud.com/',
+        origin: 'https://platform.qianwenai.com',
+        referer: 'https://platform.qianwenai.com/',
+        'user-agent': QWEN_BROWSER_UA,
       },
-      body: qwenConsoleForm(secToken).toString(),
+      body: qwenConsoleForm(token).toString(),
     })
     const text = await response.text()
     let body
