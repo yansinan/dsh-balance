@@ -123,7 +123,7 @@ refs:
   DEEPSEEK_API_KEY: sk-...
   MINIMAX_API_KEY: sk-cp-...
   STEPFUN_API_KEY: sk-...
-  BAILIAN_CONSOLE_COOKIE: "<Cookie header from a logged-in 千问 Token Plan request>"
+  BAILIAN_CONSOLE_COOKIE: "<optional; the shared cookie file is preferred>"
   BAILIAN_CONSOLE_SECTOKEN: "<optional sec_token from the same console session>"
 ```
 
@@ -159,7 +159,7 @@ marks gateway-sourced values with `(gateway)`.
 | MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
 | MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` | — |
 | StepFun (Step Plan) | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
-| Qwen (Token Plan) | `POST https://cs-data.qianwenai.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` with the same form body |
+| Qwen (Token Plan) | `POST https://cs-data.qianwenai.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` → the `gateway/` bridge container |
 
 ### Gateway fallback setup
 
@@ -199,27 +199,42 @@ general_settings:
 With that in place a host needs **no provider key at all**: the local read fails
 or is skipped, and the gateway answers.
 
-Qwen uses two small routes because its console API is form-encoded and
-LiteLLM's generic pass-through re-encodes form bodies as JSON. The current
-serverhome deployment runs `qwen_quota_bridge.py` as a separate Compose sidecar
-(`qwen-bridge:4101`); LiteLLM only forwards to it, and `config.yaml` hot-reloads:
+Qwen needs a small bridge because its console API is form-encoded, and
+LiteLLM's generic pass-through re-encodes a form body as JSON — the console then
+answers with an anti-bot page. The bridge lives in this repository under
+[`gateway/`](gateway) and runs as its own container on the machine that holds the
+Qwen session (17 MB image, ~14 MB RAM, standard library only):
+
+```sh
+cd gateway
+cp .env.example .env           # tailnet bind address, cookie path, uid
+printf '%s' "<cookie header>" > /home/dr/.dsh/qwen-console-cookie
+chmod 600 /home/dr/.dsh/qwen-console-cookie
+docker compose up -d --build
+curl http://127.0.0.1:4101/healthz    # {"ok":true,"cookie":true}
+```
+
+LiteLLM then only forwards to it, and `config.yaml` hot-reloads on save — no
+LiteLLM restart:
 
 ```yaml
     - path: "/quota/qwen/sectoken"
-      target: "http://qwen-bridge:4101/quota/qwen/sectoken"
+      target: "http://100.66.66.249:4101/quota/qwen/sectoken"
       methods: ["GET"]
       timeout: 15
       auth: false
     - path: "/quota/qwen"
-      target: "http://qwen-bridge:4101/quota/qwen"
+      target: "http://100.66.66.249:4101/quota/qwen"
       methods: ["POST"]
       timeout: 30
       auth: false
 ```
 
-The sidecar reads `BAILIAN_CONSOLE_COOKIE` from the ignored `.env`, resolves
-`sec_token` when needed, and forwards the original form encoding to
-`cs-data.qianwenai.com`. It never returns or logs the Cookie.
+The bridge resolves `sec_token` itself, keeps the form encoding intact, and
+never echoes or logs the cookie. Bind it to a tailnet address; optionally set
+`QWEN_BRIDGE_TOKEN` and add an `x-qwen-bridge-token: "os.environ/..."` header to
+both routes to require a shared secret.
+
 Without either a local cookie or this route, Qwen is shown as `unconfigured`
 with `console-auth-required` instead of a scary failed state.
 
@@ -260,8 +275,10 @@ Bump `version` in `package.json` before each publish.
 - StepFun reports subscription credits, not currency; the tooltip shows the
   credit total and remaining amount.
 - Qwen personal Token Plan quota is console-authenticated. The inference key
-  cannot read it, and console cookies expire; re-export `BAILIAN_CONSOLE_COOKIE` when
-  the provider reports login required.
+  cannot read it, and console cookies expire; rewrite
+  `~/.dsh/qwen-console-cookie` when the provider reports login required. Both the
+  plugin's local read and every host behind the gateway pick the new value up on
+  the next poll.
 - The mobile header maps model ids to providers: `step*` → StepFun,
   `deepseek*` → DeepSeek, `minimax`/`cheep`/`subscripe` → MiniMax, `qwen*` →
   Qwen. An unknown model shows no quota rather than guessing.

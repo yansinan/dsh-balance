@@ -1,0 +1,40 @@
+services:
+  qwen-bridge:
+    build: .
+    image: dsh-balance/qwen-bridge:1.0.0
+    container_name: dsh-balance-qwen-bridge
+    restart: unless-stopped
+    init: true
+    # Run as the host account that owns the cookie file, so the container needs
+    # no DAC-bypass capability to read a 0600 secret.
+    user: "${QWEN_BRIDGE_UID:-1000}:${QWEN_BRIDGE_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # Bind the tailnet address only: reachable from the LiteLLM host and other
+      # machines inside the tailnet, never from the LAN or the internet.
+      - "${QWEN_BRIDGE_HOST_BIND:-127.0.0.1}:${QWEN_BRIDGE_HOST_PORT:-4101}:4101"
+    volumes:
+      # Console session cookie, kept outside this repository and mounted read-only.
+      - "${QWEN_BRIDGE_COOKIE_FILE:-/home/dr/.dsh/qwen-console-cookie}:/run/qwen-bridge/cookie:ro"
+    environment:
+      QWEN_BRIDGE_COOKIE_FILE: /run/qwen-bridge/cookie
+      # Optional shared secret. LiteLLM sends it as x-qwen-bridge-token when set.
+      QWEN_BRIDGE_TOKEN: "${QWEN_BRIDGE_TOKEN:-}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:4101/healthz',timeout=4)"]
+      interval: 60s
+      timeout: 6s
+      start_period: 5s
+      retries: 3
+    networks:
+      - dsh-balance
+
+networks:
+  dsh-balance:
+    name: dsh-balance

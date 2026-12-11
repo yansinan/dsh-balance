@@ -63,7 +63,7 @@ StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h
 
 - DSH 0.2.x，且使用 Web profile（`dsh web`）。
 - 余额需要 DeepSeek API Key；MiniMax 窗口需要 Token Plan Key；StepFun 订阅需要 Step Plan Key；
-  Qwen Token Plan 需要 千问国内控制台会话 Cookie。Qwen 推理 Key（`sk-sp-...`）不能读额度，
+  Qwen Token Plan 需要千问国内控制台会话 Cookie。Qwen 推理 Key（`sk-sp-...`）读不到额度，
   控制台接口要求已登录的浏览器会话。
 
 ## 安装
@@ -112,7 +112,7 @@ refs:
   DEEPSEEK_API_KEY: sk-...
   MINIMAX_API_KEY: sk-cp-...
   STEPFUN_API_KEY: sk-...
-  BAILIAN_CONSOLE_COOKIE: "<从已登录 千问 Token Plan 请求复制的 Cookie 头>"
+  BAILIAN_CONSOLE_COOKIE: "<可选；优先使用共享 Cookie 文件>"
   BAILIAN_CONSOLE_SECTOKEN: "<可选，同一控制台会话的 sec_token>"
 ```
 
@@ -141,7 +141,7 @@ refs:
 | MiniMax（Token Plan） | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
 | MiniMax（按量付费） | `GET {host}/account/query_balance` | — |
 | StepFun（Step Plan） | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
-| Qwen（Token Plan） | `POST https://cs-data.qianwenai.com/data/api.json` + 控制台 Cookie | `POST {gateway}/quota/qwen` + 同一表单 |
+| Qwen（Token Plan） | `POST https://cs-data.qianwenai.com/data/api.json` + 控制台 Cookie | `POST {gateway}/quota/qwen` → `gateway/` 桥接容器 |
 
 ### 网关兜底怎么配
 
@@ -179,25 +179,39 @@ general_settings:
 
 配好之后，主机上**一把提供方 key 都不需要**：本地读不到就走网关。
 
-Qwen 需要两条小路由，因为控制台接口是 form 编码，而 LiteLLM 通用 pass-through
-会把表单重编码成 JSON。当前 serverhome 部署把 `qwen_quota_bridge.py` 作为独立
-Compose sidecar（`qwen-bridge:4101`）运行；LiteLLM 只负责转发，`config.yaml` 可热加载：
+Qwen 需要一个极小的桥接服务：控制台接口只认 `application/x-www-form-urlencoded`，
+而 LiteLLM 通用 pass-through 会把表单重新编码成 JSON，控制台随即返回防刷页面。
+桥接代码就在本仓库 `gateway/` 下，作为独立容器跑在持有 Qwen 会话的机器上
+（镜像 17 MB、常驻内存约 14 MB、只用 Python 标准库）：
+
+```sh
+cd gateway
+cp .env.example .env           # tailnet 监听地址、cookie 文件路径、uid
+printf '%s' "<Cookie 头>" > /home/dr/.dsh/qwen-console-cookie
+chmod 600 /home/dr/.dsh/qwen-console-cookie
+docker compose up -d --build
+curl http://127.0.0.1:4101/healthz    # {"ok":true,"cookie":true}
+```
+
+之后 LiteLLM 只负责转发，`config.yaml` 保存即热加载，不用重启：
 
 ```yaml
     - path: "/quota/qwen/sectoken"
-      target: "http://qwen-bridge:4101/quota/qwen/sectoken"
+      target: "http://100.66.66.249:4101/quota/qwen/sectoken"
       methods: ["GET"]
       timeout: 15
       auth: false
     - path: "/quota/qwen"
-      target: "http://qwen-bridge:4101/quota/qwen"
+      target: "http://100.66.66.249:4101/quota/qwen"
       methods: ["POST"]
       timeout: 30
       auth: false
 ```
 
-sidecar 从 ignored `.env` 读取 `BAILIAN_CONSOLE_COOKIE`，需要时自动取 `sec_token`，
-再按原始 form 编码转发到 `cs-data.qianwenai.com`；Cookie 不会返回或写日志。
+桥接自己取 `sec_token`、原样保留表单编码，并且不回显、不记录 Cookie。请只绑定
+tailnet 地址；如需再加一层共享密钥，设置 `QWEN_BRIDGE_TOKEN`，并在两条路由里加
+`x-qwen-bridge-token: "os.environ/..."`。
+
 插件发送控制台表单，网关补会话 Cookie。本地和网关都没有 Cookie 时，Qwen 显示为
 `unconfigured / console-auth-required`，不会报成红色故障。
 
@@ -231,8 +245,9 @@ npm publish
 - MiniMax 的套餐只有「当期 5 小时窗口 + 本周窗口」，接口里没有自然日窗口。
 - MiniMax 按模型族报告用量，读数只展示 `general`（文本与图片模型），不含视频模型。
 - StepFun 返回的是订阅 Credits，不是货币；悬停显示剩余与总量 Credits。
-- Qwen 个人 Token Plan 额度需要控制台会话 Cookie，推理 Key 读不到；Cookie 会过期，
-  提示登录失效时需要重新导出 `BAILIAN_CONSOLE_COOKIE`。
+- Qwen 个人 Token Plan 额度只认控制台会话 Cookie，推理 Key 读不到；Cookie 会过期，
+  提示登录失效时重写 `~/.dsh/qwen-console-cookie` 即可，插件本地读取与网关桥接共用
+  这一份文件，下一次轮询就会生效。
 - 手机顶栏的模型映射：`step*` → StepFun，`deepseek*` → DeepSeek，
   `minimax`/`cheep`/`subscripe` → MiniMax，`qwen*` → Qwen；未知模型不猜，显示 `—`。
 - 这是 Web UI 界面元素，headless profile 里不会显示。

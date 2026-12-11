@@ -14,6 +14,11 @@
  * that answers "invalid api key" hands over to the next.
  */
 
+/** Local filesystem access, only to read the shared Qwen console cookie. */
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
 /** DeepSeek's account balance endpoint for API-key users. */
 const DEEPSEEK_BALANCE_URL = 'https://api.deepseek.com/user/balance'
 
@@ -62,7 +67,28 @@ const MINIMAX_KEY_REFS = ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_SUBS
 const STEPFUN_KEY_REFS = ['STEPFUN_API_KEY', 'STEP_API_KEY']
 
 /** Qwen quota uses a console session cookie, not the inference API key. */
-const QWEN_COOKIE_REFS = ['BAILIAN_CONSOLE_COOKIE', 'QWEN_CONSOLE_COOKIE', 'QWEN_CLOUD_COOKIE', 'ALIBABA_TOKEN_PLAN_COOKIE']
+const QWEN_COOKIE_REFS = ['BAILIAN_CONSOLE_COOKIE', 'QWEN_CONSOLE_COOKIE', 'ALIBABA_TOKEN_PLAN_COOKIE']
+
+/**
+ * Shared cookie file, also mounted into the gateway bridge container. Reading it
+ * here keeps one copy on the host: refreshing the file updates both the plugin's
+ * local read and the bridge that serves other machines.
+ */
+const QWEN_COOKIE_FILE = process.env.DSH_BALANCE_QWEN_COOKIE_FILE
+  ?? '~/.dsh/qwen-console-cookie'
+
+/** Read the Qwen console cookie from the shared file, if present. */
+function readQwenCookieFile() {
+  const path = QWEN_COOKIE_FILE.startsWith('~')
+    ? join(homedir(), QWEN_COOKIE_FILE.slice(2))
+    : QWEN_COOKIE_FILE
+  try {
+    const value = readFileSync(path, 'utf8').trim()
+    return value === '' ? undefined : value
+  } catch {
+    return undefined
+  }
+}
 const QWEN_SEC_TOKEN_REFS = ['BAILIAN_CONSOLE_SECTOKEN', 'BAILIAN_CONSOLE_SEC_TOKEN', 'QWEN_CONSOLE_SEC_TOKEN', 'QWEN_CLOUD_SEC_TOKEN']
 
 /** How long a fetched snapshot stays fresh. */
@@ -296,7 +322,9 @@ function parseQwenUsage(body) {
 /** Qwen quota: a local console cookie first, the gateway's cookie second. */
 async function qwenQuota(ctx) {
   const reasons = []
-  const cookie = await firstKey(ctx, QWEN_COOKIE_REFS)
+  const fileCookie = readQwenCookieFile()
+  const stored = await firstKey(ctx, QWEN_COOKIE_REFS)
+  const cookie = fileCookie !== undefined ? { value: fileCookie, ref: 'file' } : stored
   const secToken = await firstKey(ctx, QWEN_SEC_TOKEN_REFS)
   if (cookie === undefined) {
     reasons.push('local:missing-console-cookie')
