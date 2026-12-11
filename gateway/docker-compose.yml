@@ -22,10 +22,15 @@ services:
     volumes:
       # Console session cookie, kept outside this repository and mounted read-only.
       - "${QWEN_BRIDGE_COOKIE_FILE:-/home/dr/.dsh/qwen-console-cookie}:/run/qwen-bridge/cookie:ro"
+      # Official CLI binary and its config: the second, independent quota path.
+      # Config is shared read-write so a re-login on the host is picked up here.
+      - "${QWEN_BRIDGE_BL_BIN:-/home/dr/.local/share/bailian-cli/versions/2.22.0/bl}:/usr/local/bin/bl:ro"
+      - "${QWEN_BRIDGE_BL_HOME:-/home/dr/.bailian}:/home/bridge/.bailian"
     environment:
       QWEN_BRIDGE_COOKIE_FILE: /run/qwen-bridge/cookie
       # Optional shared secret. LiteLLM sends it as x-qwen-bridge-token when set.
       QWEN_BRIDGE_TOKEN: "${QWEN_BRIDGE_TOKEN:-}"
+      QWEN_BRIDGE_BL_BIN: /usr/local/bin/bl
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:4101/healthz',timeout=4)"]
       interval: 60s

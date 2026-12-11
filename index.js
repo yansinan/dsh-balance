@@ -382,13 +382,29 @@ function parseQwenUsage(body) {
   }
 }
 
-/** Qwen quota: local cookie, then the gateway, then the official CLI as a backup. */
+/**
+ * Qwen quota. The gateway is the primary source: it runs the single bridge
+ * container that owns the one cookie copy, so every host reads the same value
+ * and nothing has to be re-maintained on the LiteLLM side. The local cookie is
+ * only a fast fallback for this host, and the CLI is the last resort.
+ */
 async function qwenQuota(ctx) {
   const reasons = []
+  const secToken = await firstKey(ctx, QWEN_SEC_TOKEN_REFS)
   const fileCookie = readQwenCookieFile()
   const stored = await firstKey(ctx, QWEN_COOKIE_REFS)
   const cookie = fileCookie !== undefined ? { value: fileCookie, ref: 'file' } : stored
-  const secToken = await firstKey(ctx, QWEN_SEC_TOKEN_REFS)
+
+  try {
+    const { status, body } = await fetchGatewayForm(GATEWAY_QWEN_PATH, qwenConsoleForm(secToken?.value))
+    const parsed = status === 200 ? parseQwenUsage(body) : undefined
+    if (parsed !== undefined) return { ...parsed, source: 'gateway' }
+    reasons.push(`gateway:http-${status}`)
+    if (status === 404) reasons.push('gateway:route-missing')
+  } catch (error) {
+    reasons.push(`gateway:${describeFailure(error)}`)
+  }
+
   if (cookie === undefined) {
     reasons.push('local:missing-console-cookie')
   } else {
@@ -401,17 +417,7 @@ async function qwenQuota(ctx) {
       reasons.push(`local:${describeFailure(error)}`)
     }
   }
-  try {
-    const { status, body } = await fetchGatewayForm(GATEWAY_QWEN_PATH, qwenConsoleForm(secToken?.value))
-    const parsed = status === 200 ? parseQwenUsage(body) : undefined
-    if (parsed !== undefined) return { ...parsed, source: 'gateway' }
-    reasons.push(`gateway:http-${status}`)
-    if (status === 404 && cookie === undefined) return { status: 'unconfigured', reason: 'console-auth-required' }
-  } catch (error) {
-    reasons.push(`gateway:${describeFailure(error)}`)
-  }
-  // Backup path: the official Bailian CLI keeps its own console session, so it can
-  // still answer after the mounted cookie and the gateway both go stale.
+
   const cli = await qwenCliQuota()
   if (cli.status === 'ok') return cli
   reasons.push(cli.reason ?? 'cli:unavailable')

@@ -19,6 +19,40 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
 - **Qwen** (`QW`) — Qianwen personal Token Plan windows (5-hour, weekly or
   monthly, depending on what the console returns), with reset countdowns.
 
+Qwen reads are tried in a fixed order, with the gateway first:
+
+1. the LiteLLM gateway `/quota/qwen`, which forwards to the bridge container on
+   the machine that owns the Qwen session;
+2. the local console cookie (`~/.dsh/qwen-console-cookie`) as a host-local
+   fallback;
+3. the official Bailian CLI (`bl usage token-plan --output json`) as a last resort.
+
+That keeps **one** cookie copy, on one machine. The bridge container serves it and
+also carries its own CLI path, so expiry of the cookie no longer means
+re-maintaining LiteLLM: fixing the file (or re-running `bl auth login --console`)
+on that one host restores every client.
+
+# dsh-balance-readout
+
+DeepSeek balance, MiniMax Token Plan quota, StepFun subscription credits and Qwen Token Plan quota in
+the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) Web UI.
+
+[中文说明](README.zh.md)
+
+![Readouts in the Session header and sidebar](docs/pill.png)
+
+```
+DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · ⟳
+```
+
+- **DeepSeek** (`DS`) — account balance, by currency.
+- **MiniMax** (`MM`) — remaining percentage of the current 5-hour and weekly
+  Token Plan windows, each with a countdown to its reset.
+- **StepFun** (`SF`) — remaining Step Plan subscription credits, as a percentage
+  of the plan total; the tooltip also shows credits, plan name and expiry.
+- **Qwen** (`QW`) — Qianwen personal Token Plan windows (5-hour, weekly or
+  monthly, depending on what the console returns), with reset countdowns.
+
 Qwen reads are tried in a fixed order, so the common path stays fast and the
 slow path only runs when it is needed:
 

@@ -98,14 +98,19 @@ state never changes another provider's colour.
 - StepFun reports subscription credits, not currency.
 - Qwen personal Token Plan quota requires a console session cookie; the
   inference API key cannot read it. Cookies expire and must be re-exported.
-- Qwen resolution order is local cookie → gateway → official CLI
-  (`bl usage token-plan --output json`, reported as `cli backup`). The CLI keeps
-  its own console session and only runs when the first two fail, so a stale
-  cookie no longer takes the provider down. `bl usage token-plan` needs console
-  authentication: an `sk-sp-...` key is rejected with
-  `No console access token found`, OAuth currently fails at Aliyun with
-  `Invalid code challenge method specified`, and `bl auth login --console` is
-  the working path.
+- Qwen resolution order is gateway → local cookie → official CLI
+  (`bl usage token-plan --output json`, reported as `cli backup`). The gateway
+  forwards to the `gateway/` bridge container, which owns the single cookie copy
+  and itself falls back to the CLI when that cookie is missing or rejected
+  (`ret` says `SUCCESS::served by bailian CLI`). So a stale cookie is fixed in one
+  place, on one host, and no LiteLLM-side cookie maintenance is needed.
+- The bridge image is `python:3.13-slim` rather than alpine because the official
+  `bl` binary is a glibc-only ELF; the binary and its config are mounted read-only
+  and read-write respectively. Measured: ~17 MB RSS, ~175 MB image.
+- `bl usage token-plan` needs console authentication: an `sk-sp-...` key is
+  rejected with `No console access token found`, OAuth currently fails at Aliyun
+  with `Invalid code challenge method specified`, and `bl auth login --console`
+  is the working path.
 - The gateway uses the small `gateway/` bridge container in this repository,
   because LiteLLM's generic pass-through re-encodes form bodies as JSON. The
   bridge is standard-library Python (`python:3.13-alpine`, ~17 MB image,

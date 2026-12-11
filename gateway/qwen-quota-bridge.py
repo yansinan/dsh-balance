@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -48,6 +49,11 @@ BROWSER_UA = (
 )
 TIMEOUT_SECONDS = 20
 PORT = int(os.environ.get('QWEN_BRIDGE_PORT', '4101'))
+
+# Second, independent way to read the very same window: the official CLI keeps its
+# own console session, so it still answers after the mounted cookie goes stale.
+BL_BIN = os.environ.get('QWEN_BRIDGE_BL_BIN', 'bl')
+BL_TIMEOUT_SECONDS = int(os.environ.get('QWEN_BRIDGE_BL_TIMEOUT', '30'))
 
 
 def log(message: str) -> None:
@@ -146,6 +152,50 @@ def incoming(raw: bytes, content_type: str) -> dict:
     return {key: values[0] for key, values in parsed.items() if values}
 
 
+def cli_available() -> bool:
+    return os.path.exists(BL_BIN) and os.access(BL_BIN, os.X_OK)
+
+
+def cli_usage() -> dict:
+    """Ask the official CLI for the same window and wrap it in the console envelope.
+
+    Everyone downstream (plugin, LiteLLM) already understands the console shape,
+    so normalizing here keeps exactly one response contract.
+    """
+    completed = subprocess.run(
+        [BL_BIN, 'usage', 'token-plan', '--output', 'json'],
+        capture_output=True,
+        text=True,
+        timeout=BL_TIMEOUT_SECONDS,
+    )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or '').strip().splitlines()
+        reason = detail[-1][:160] if detail else f'exit {completed.returncode}'
+        raise RuntimeError(f'cli failed: {reason}')
+    try:
+        payload = json.loads(completed.stdout)
+    except ValueError:
+        raise RuntimeError('cli returned non-JSON') from None
+    if payload.get('hasQuotaData') is False:
+        raise RuntimeError('cli reported no quota data')
+    usage = {
+        key: value
+        for key, value in payload.items()
+        if key.startswith('per') and (' Percentage' not in key)
+    }
+    if not usage:
+        raise RuntimeError('cli returned no usage windows')
+    return {
+        'code': '200',
+        'data': {
+            'DataV2': {
+                'ret': ['SUCCESS::served by bailian CLI'],
+                'data': {'msg': 'Success.', 'code': 'SUCCESS', 'success': True, 'data': usage},
+            }
+        },
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'qwen-quota-bridge/1.0'
     protocol_version = 'HTTP/1.1'
@@ -168,7 +218,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         path = urllib.parse.urlsplit(self.path).path
         if path == '/healthz':
-            self.respond(200, {'ok': True, 'cookie': bool(cookie())})
+            self.respond(200, {
+                'ok': True,
+                'cookie': bool(cookie()),
+                'cli': cli_available(),
+            })
+            return
+        if path == '/quota/qwen/cli':
+            try:
+                self.respond(200, cli_usage())
+            except Exception as error:  # noqa: BLE001
+                self.respond(502, {'error': f'{type(error).__name__}: {str(error)[:160]}'})
             return
         if path != '/quota/qwen/sectoken':
             self.respond(404, {'error': 'not found'})
@@ -191,16 +251,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         length = int(self.headers.get('content-length') or 0)
         body = incoming(self.rfile.read(length), self.headers.get('content-type', ''))
-        if not cookie():
-            self.respond(503, {'error': 'no console cookie configured'})
-            return
-        try:
-            token = str(body.get('sec_token') or '') or sec_token()
-            self.respond(200, usage(token, body.get('params')))
-        except urllib.error.HTTPError as error:
-            self.respond(502, {'error': f'upstream HTTP {error.code}'})
-        except Exception as error:  # noqa: BLE001 - report a short reason only
-            self.respond(502, {'error': f'{type(error).__name__}: {str(error)[:160]}'})
+        reasons: list[str] = []
+        if cookie():
+            try:
+                token = str(body.get('sec_token') or '') or sec_token()
+                self.respond(200, usage(token, body.get('params')))
+                return
+            except urllib.error.HTTPError as error:
+                reasons.append(f'cookie:upstream HTTP {error.code}')
+            except Exception as error:  # noqa: BLE001 - short reason only
+                reasons.append(f'cookie:{type(error).__name__}: {str(error)[:120]}')
+        else:
+            reasons.append('cookie:not configured')
+        if cli_available():
+            try:
+                self.respond(200, cli_usage())
+                return
+            except Exception as error:  # noqa: BLE001
+                reasons.append(f'cli:{type(error).__name__}: {str(error)[:120]}')
+        else:
+            reasons.append('cli:binary not available')
+        self.respond(502, {'error': ' ; '.join(reasons)})
 
     def log_message(self, fmt: str, *args: object) -> None:
         log(f'{self.address_string()} {fmt % args}')
