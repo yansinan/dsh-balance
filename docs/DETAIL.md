@@ -51,7 +51,7 @@ no local key is configured (or the direct call fails), the Host asks
 | MiniMax (Token Plan) | `GET {host}/v1/token_plan/remains` | `GET {gateway}/quota/minimax` |
 | MiniMax (pay-as-you-go) | `GET {host}/account/query_balance` | — |
 | StepFun (Step Plan) | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
-| Qwen (Token Plan) | `POST https://cs-data.qianwenai.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` |
+| Qwen (Token Plan) | `POST https://cs-data.qianwenai.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` via the form-preserving sidecar |
 
 The Host half owns the credentials and performs the requests; the browser only
 receives the resulting numbers through `/api/balance/snapshot`, authorized by the
@@ -98,6 +98,9 @@ state never changes another provider's colour.
 - StepFun reports subscription credits, not currency.
 - Qwen personal Token Plan quota requires a console session cookie; the
   inference API key cannot read it. Cookies expire and must be re-exported.
+- The serverhome gateway uses a small `qwen-bridge` sidecar because LiteLLM's
+  generic pass-through re-encodes form bodies as JSON. The bridge preserves
+  form encoding and never returns the Cookie.
 - The mobile header maps `step*` to StepFun, `deepseek*` to DeepSeek and
   `minimax`/`cheep`/`subscripe` to MiniMax and `qwen*` to Qwen. Unknown models
   show no quota rather than guessing.

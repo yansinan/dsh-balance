@@ -199,24 +199,27 @@ general_settings:
 With that in place a host needs **no provider key at all**: the local read fails
 or is skipped, and the gateway answers.
 
-Qwen uses a fourth, POST route because its console API is form-encoded. Add it
-only after `BAILIAN_CONSOLE_COOKIE` (and optionally `BAILIAN_CONSOLE_SECTOKEN`) exists in
-the gateway's ignored `.env`:
+Qwen uses two small routes because its console API is form-encoded and
+LiteLLM's generic pass-through re-encodes form bodies as JSON. The current
+serverhome deployment runs `qwen_quota_bridge.py` as a separate Compose sidecar
+(`qwen-bridge:4101`); LiteLLM only forwards to it, and `config.yaml` hot-reloads:
 
 ```yaml
-    - path: "/quota/qwen"
-      target: "https://cs-data.qianwenai.com/data/api.json?product=sfm_bailian&action=BroadScopeAspnGateway&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage"
-      methods: ["POST"]
+    - path: "/quota/qwen/sectoken"
+      target: "http://qwen-bridge:4101/quota/qwen/sectoken"
+      methods: ["GET"]
       timeout: 15
       auth: false
-      headers:
-        Cookie: "os.environ/BAILIAN_CONSOLE_COOKIE"
-        Content-Type: "application/x-www-form-urlencoded"
-        Origin: "https://platform.qianwenai.com"
-        Referer: "https://platform.qianwenai.com/"
+    - path: "/quota/qwen"
+      target: "http://qwen-bridge:4101/quota/qwen"
+      methods: ["POST"]
+      timeout: 30
+      auth: false
 ```
 
-The plugin sends the console form body; the gateway adds the session Cookie.
+The sidecar reads `BAILIAN_CONSOLE_COOKIE` from the ignored `.env`, resolves
+`sec_token` when needed, and forwards the original form encoding to
+`cs-data.qianwenai.com`. It never returns or logs the Cookie.
 Without either a local cookie or this route, Qwen is shown as `unconfigured`
 with `console-auth-required` instead of a scary failed state.
 

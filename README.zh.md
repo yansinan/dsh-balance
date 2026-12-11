@@ -179,22 +179,25 @@ general_settings:
 
 配好之后，主机上**一把提供方 key 都不需要**：本地读不到就走网关。
 
-Qwen 多一条 POST 路由，因为控制台接口是 form 编码。等网关的 ignored `.env` 里有了
-`BAILIAN_CONSOLE_COOKIE`（以及可选 `BAILIAN_CONSOLE_SECTOKEN`）再加：
+Qwen 需要两条小路由，因为控制台接口是 form 编码，而 LiteLLM 通用 pass-through
+会把表单重编码成 JSON。当前 serverhome 部署把 `qwen_quota_bridge.py` 作为独立
+Compose sidecar（`qwen-bridge:4101`）运行；LiteLLM 只负责转发，`config.yaml` 可热加载：
 
 ```yaml
-    - path: "/quota/qwen"
-      target: "https://cs-data.qianwenai.com/data/api.json?product=sfm_bailian&action=BroadScopeAspnGateway&api=zeldaHttp.apikeyMgr.%2Ftokenplan%2Fpersonal%2Fapi%2Fv2%2Fusage"
-      methods: ["POST"]
+    - path: "/quota/qwen/sectoken"
+      target: "http://qwen-bridge:4101/quota/qwen/sectoken"
+      methods: ["GET"]
       timeout: 15
       auth: false
-      headers:
-        Cookie: "os.environ/BAILIAN_CONSOLE_COOKIE"
-        Content-Type: "application/x-www-form-urlencoded"
-        Origin: "https://platform.qianwenai.com"
-        Referer: "https://platform.qianwenai.com/"
+    - path: "/quota/qwen"
+      target: "http://qwen-bridge:4101/quota/qwen"
+      methods: ["POST"]
+      timeout: 30
+      auth: false
 ```
 
+sidecar 从 ignored `.env` 读取 `BAILIAN_CONSOLE_COOKIE`，需要时自动取 `sec_token`，
+再按原始 form 编码转发到 `cs-data.qianwenai.com`；Cookie 不会返回或写日志。
 插件发送控制台表单，网关补会话 Cookie。本地和网关都没有 Cookie 时，Qwen 显示为
 `unconfigured / console-auth-required`，不会报成红色故障。
 
