@@ -15,6 +15,7 @@
  */
 
 /** Local filesystem access, only to read the shared Qwen console cookie. */
+import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -76,6 +77,68 @@ const QWEN_COOKIE_REFS = ['BAILIAN_CONSOLE_COOKIE', 'QWEN_CONSOLE_COOKIE', 'ALIB
  */
 const QWEN_COOKIE_FILE = process.env.DSH_BALANCE_QWEN_COOKIE_FILE
   ?? '~/.dsh/qwen-console-cookie'
+
+/** Official Bailian CLI, used only as a backup when the cookie paths fail. */
+const QWEN_BL_BIN = process.env.DSH_BALANCE_BL_BIN ?? 'bl'
+
+/** `bl usage token-plan` is slower than a direct request, so it gets its own budget. */
+const QWEN_BL_TIMEOUT_MS = 25_000
+
+/** Run the official CLI and normalize its JSON, or explain why it could not be used. */
+function qwenCliQuota() {
+  return new Promise(resolve => {
+    execFile(
+      QWEN_BL_BIN,
+      ['usage', 'token-plan', '--output', 'json'],
+      { timeout: QWEN_BL_TIMEOUT_MS, maxBuffer: 1 << 20 },
+      (error, stdout) => {
+        if (error !== null) {
+          resolve({ reason: `cli:${describeFailure(error)}` })
+          return
+        }
+        let payload
+        try {
+          payload = JSON.parse(stdout)
+        } catch {
+          resolve({ reason: 'cli:invalid-json' })
+          return
+        }
+        if (payload?.hasQuotaData === false) {
+          resolve({ reason: 'cli:no-quota-data' })
+          return
+        }
+        const windows = []
+        for (const [key, label] of [['per1Month', 'month'], ['per1Week', 'week'], ['per5Hour', '5h']]) {
+          const raw = Number(payload?.[`${key}Percentage`])
+          if (!Number.isFinite(raw)) continue
+          const usedPercent = raw > 1 ? raw : raw * 100
+          const resetMs = Number(payload?.[`${key}ResetTime`])
+          windows.push({
+            label,
+            remainingPercent: Math.max(0, Math.min(100, 100 - usedPercent)),
+            resetAt: Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs).toISOString() : undefined,
+          })
+        }
+        if (windows.length === 0) {
+          resolve({ reason: 'cli:no-usage-windows' })
+          return
+        }
+        const remainingPercent = Math.min(...windows.map(window => window.remainingPercent))
+        const nextReset = windows.map(window => window.resetAt).filter(value => value !== undefined).sort()[0]
+        resolve({
+          status: 'ok',
+          kind: 'token-plan',
+          topUpUrl: QWEN_TOP_UP_URL,
+          planName: 'Qwen Token Plan',
+          windows,
+          remainingPercent,
+          resetAt: nextReset,
+          source: 'cli',
+        })
+      },
+    )
+  })
+}
 
 /** Read the Qwen console cookie from the shared file, if present. */
 function readQwenCookieFile() {
@@ -319,7 +382,7 @@ function parseQwenUsage(body) {
   }
 }
 
-/** Qwen quota: a local console cookie first, the gateway's cookie second. */
+/** Qwen quota: local cookie, then the gateway, then the official CLI as a backup. */
 async function qwenQuota(ctx) {
   const reasons = []
   const fileCookie = readQwenCookieFile()
@@ -347,6 +410,13 @@ async function qwenQuota(ctx) {
   } catch (error) {
     reasons.push(`gateway:${describeFailure(error)}`)
   }
+  // Backup path: the official Bailian CLI keeps its own console session, so it can
+  // still answer after the mounted cookie and the gateway both go stale.
+  const cli = await qwenCliQuota()
+  if (cli.status === 'ok') return cli
+  reasons.push(cli.reason ?? 'cli:unavailable')
+
+  if (cookie === undefined) return { status: 'unconfigured', reason: reasons.join(' ') }
   return { status: 'failed', reason: reasons.join(' ') }
 }
 

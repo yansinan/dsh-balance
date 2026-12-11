@@ -276,7 +276,8 @@ window.__ModuleLoader__.load({
       if (id === 'minimax') return minimaxSeverity(provider)
       return percentSeverity(provider?.remainingPercent)
     }
-    const sourceMark = (provider) => provider?.source === 'gateway' ? ' (gateway)' : ''
+    const sourceMark = (provider) =>
+      provider?.source === 'gateway' ? ' (gateway)' : provider?.source === 'cli' ? ' (cli backup)' : ''
 
     const providerTitle = (id, text) => id === 'deepseek' ? text.deepseek : id === 'minimax' ? text.minimax : id === 'stepfun' ? text.stepfun : text.qwen
 
@@ -528,7 +529,13 @@ window.__ModuleLoader__.load({
       const severity = severityOf(id, provider)
       const look = LOOK[severity]
       const label = id === 'deepseek' ? 'DeepSeek' : id === 'minimax' ? 'MiniMax' : id === 'stepfun' ? 'StepFun' : 'Qwen'
-      const source = provider?.source === 'gateway' ? 'gateway' : provider?.source === 'local' ? 'local' : ''
+      const source = provider?.source === 'gateway'
+        ? 'gateway'
+        : provider?.source === 'local'
+          ? 'local'
+          : provider?.source === 'cli'
+            ? 'cli backup'
+            : ''
       let value = '—'
       let detail = ''
       if (provider?.status === 'failed') {

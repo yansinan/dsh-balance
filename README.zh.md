@@ -17,6 +17,19 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
   套餐名称与到期时间。
 - **Qwen**（`QW`）—— 千问国内平台 个人 Token Plan 的 5 小时、周或月度窗口，带重置倒计时。
 
+Qwen 按固定顺序取数，常用路径保持快、慢路径只在需要时才跑：
+
+1. 挂载的控制台 Cookie（`~/.dsh/qwen-console-cookie`）——直连；
+2. LiteLLM 网关 `/quota/qwen`，供没有 Cookie 的主机使用；
+3. 官方百炼 CLI（`bl usage token-plan --output json`）作为兜底。
+
+CLI 自己维护一份控制台会话，所以 Cookie 和网关都过期后它仍能应答；界面显示为
+`cli backup`，只在前面都失败时才执行，需要 `PATH` 里有 `bl`（可用
+`DSH_BALANCE_BL_BIN` 覆盖）。注意 `bl usage token-plan` 需要控制台鉴权：只有
+`sk-sp-...` 推理 Key 不够，且 OAuth 登录当前会被阿里云以
+`Invalid code challenge method specified` 拒绝，实际可用的是
+`bl auth login --console`。
+
 宽屏标题行显示全部提供方。手机（低于 720px）只显示**当前模型 + 该提供方的余量**：
 StepFun 会话显示 `stepfun · 90%↻29d22h`，DeepSeek 会话显示 `V4.1-Flash · ¥16.1`。
 新会话读取输入框里暂存的模型选择，已有会话读取 DSH 的共享模型目录。

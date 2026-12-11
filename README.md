@@ -19,6 +19,21 @@ DS ¥16.14 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 93%↻29d22h ↗ · �
 - **Qwen** (`QW`) — Qianwen personal Token Plan windows (5-hour, weekly or
   monthly, depending on what the console returns), with reset countdowns.
 
+Qwen reads are tried in a fixed order, so the common path stays fast and the
+slow path only runs when it is needed:
+
+1. the mounted console cookie (`~/.dsh/qwen-console-cookie`) — direct request;
+2. the LiteLLM gateway `/quota/qwen`, for hosts without the cookie;
+3. the official Bailian CLI (`bl usage token-plan --output json`) as a backup.
+
+The CLI keeps its own console session, so it still answers after the cookie and
+the gateway both go stale. It is reported as `cli backup` in the UI, runs only on
+failure, and needs `bl` on `PATH` (override with `DSH_BALANCE_BL_BIN`). Note that
+`bl usage token-plan` requires console authentication: an `sk-sp-...` key alone
+is not enough, and OAuth login currently fails at Aliyun with
+`Invalid code challenge method specified`, so `bl auth login --console` is the
+working way to mint the backup credential.
+
 The wide chat header shows every provider. On a phone (under 720 px) it shows
 **only the current model and its provider's remaining amount**, so a StepFun
 Session shows `stepfun · 90%↻29d22h` and a DeepSeek Session shows
