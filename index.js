@@ -656,14 +656,17 @@ export function apply(ctx) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: '/api/balance',
-    handler: async (req, res) => {
-      // The browser session cookie and the trusted-host fence are the same
-      // admission the Web UI's own API traffic passes.
-      const admission = ctx.connection.admit(req)
-      if ('rejection' in admission) {
-        res.writeHead(admission.rejection)
-        res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
-        return
+    handler: async (req, res, peer) => {
+      // DSH 0.3 authorizes the route before the handler runs and passes the
+      // admitted peer; 0.2 passes no peer and still needs the explicit check,
+      // where a raw request (not the 0.3 facts object) is the argument.
+      if (peer === undefined) {
+        const admission = ctx.connection.admit(req)
+        if ('rejection' in admission) {
+          res.writeHead(admission.rejection)
+          res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
+          return
+        }
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         res.writeHead(405)

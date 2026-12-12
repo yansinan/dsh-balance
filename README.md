@@ -10,7 +10,7 @@ Provider balance and quota in the [DeepSeek Harness](https://github.com/deepseek
 DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW 80%↻31d11h ↗ · ⟳
 ```
 
-## Current state (v1.6.0)
+## Current state (v1.6.1)
 
 | Provider | Shown as | Values | Source order |
 |---|---|---|---|
