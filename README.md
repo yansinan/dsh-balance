@@ -152,9 +152,10 @@ general_settings:
       auth: false
 ```
 
-> **Pass-through routes are registered at startup.** Editing `config.yaml` while
-> the proxy runs does not re-register them — restart LiteLLM after changing a
-> `target`, `methods` or `path`.
+> LiteLLM picks these routes up on its own schedule, so routine work does not
+> need a restart: the DSH plugin reloads on disable/enable, and the Qwen bridge
+> reloads with `docker compose up -d`. Only a change to `path` / `target` /
+> `methods` itself waits for the proxy to reload `config.yaml`.
 
 ### Qwen bridge
 

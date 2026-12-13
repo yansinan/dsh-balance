@@ -145,8 +145,9 @@ general_settings:
       auth: false
 ```
 
-> **pass-through 路由是启动时注册的。** 运行中改 `config.yaml` 不会重新注册——
-> 改完 `target` / `methods` / `path` 必须重启 LiteLLM。
+> 这些路由由 LiteLLM 自行加载，日常改动**不需要重启**：DSH 插件禁用/启用即热加载，
+> 千问桥接用 `docker compose up -d` 即生效。只有当 `path` / `target` / `methods`
+> 本身变化时，才等 LiteLLM 重新读取 `config.yaml`。
 
 ### 千问桥接容器
 
