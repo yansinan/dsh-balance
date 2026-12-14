@@ -277,11 +277,15 @@ window.__ModuleLoader__.load({
     const severityOf = (id, provider) => {
       if (provider?.status === 'failed') return DANGER
       if (id === 'deepseek') return moneySeverity(provider?.wallets?.[0] ?? {})
+      if (id === 'gemini') return moneySeverity({ total: String(provider?.remaining ?? '') })
       if (id === 'minimax') return minimaxSeverity(provider)
       return percentSeverity(provider?.remainingPercent)
     }
     const sourceMark = (provider) =>
       provider?.source === 'gateway' ? ' (gateway)' : provider?.source === 'cli' ? ' (cli backup)' : ''
+
+    /** Budget readouts are plain CNY numbers, not wallet objects. */
+    const cny = (value) => `¥${Number(value ?? 0).toFixed(2)}`
 
     const providerTitle = (id, text) => id === 'deepseek'
       ? text.deepseek
@@ -296,7 +300,12 @@ window.__ModuleLoader__.load({
     const describeProvider = (id, provider, text, now) => {
       if (provider === undefined) return `${providerTitle(id, text)}: ${text.loading}`
       if (provider.status === 'unconfigured') return `${providerTitle(id, text)}: ${text.unconfigured}`
-      if (provider.status === 'unavailable') return `${providerTitle(id, text)}: ${text.noQuotaApi}`
+      if (provider.status === 'unavailable') return `${providerTitle(id, text)}: ${text.noQuotaApi}${provider.reason === undefined ? '' : ` — ${provider.reason}`}`
+      if (id === 'gemini' && provider.status === 'ok') {
+        const left = `${cny(provider.remaining)} / ${cny(provider.budget)}`
+        const today = provider.spentToday === undefined ? '' : ` · 今日 ${cny(provider.spentToday)}`
+        return `${text.gemini}: ${left} 预算剩余${today} · 本月 ${cny(provider.spent)}${provider.calls === undefined ? '' : ` · ${provider.calls} 次调用`}${sourceMark(provider)}`
+      }
       if (provider.status === 'failed') return `${providerTitle(id, text)}: ${text.failed} — ${provider.reason ?? ''}`
       const lines = []
       if (id === 'deepseek') {
@@ -393,6 +402,10 @@ window.__ModuleLoader__.load({
     const providerParts = (id, provider, text, now, compact, showLabel) => {
       if (provider?.status === 'failed') return [`${SHORT[id]} ✕`]
       if (provider?.status === 'unavailable') return [compact ? '—' : `${SHORT[id]} —`]
+      if (id === 'gemini' && provider?.status === 'ok') {
+        const value = cny(provider.remaining)
+        return [compact ? value : `${SHORT[id]} ${value}`]
+      }
       if (id === 'deepseek' && provider?.wallets?.length > 0) {
         return [compact ? shortMoney(provider.wallets[0]) : `${SHORT[id]} ${money(provider.wallets[0])}`]
       }
@@ -417,6 +430,7 @@ window.__ModuleLoader__.load({
     const summaryOf = (id, provider, text) => {
       if (provider?.status === 'failed') return `${SHORT[id]} ✕`
       if (provider?.status === 'unavailable') return `${SHORT[id]} —`
+      if (id === 'gemini' && provider?.status === 'ok') return `${SHORT[id]} ${cny(provider.remaining)}`
       if (id === 'deepseek' && provider?.wallets?.length > 0) return `${SHORT[id]} ${shortMoney(provider.wallets[0])}`
       if (id === 'minimax' && provider?.status === 'ok') {
         const model = provider.models?.find(entry => entry.model === 'general') ?? provider.models?.[0]
@@ -589,6 +603,10 @@ window.__ModuleLoader__.load({
       if (provider?.status === 'failed') {
         value = '✕'
         detail = provider.reason ?? text.failed
+      } else if (id === 'gemini' && provider?.status === 'ok') {
+        value = cny(provider.remaining)
+        const today = provider.spentToday === undefined ? '' : `今日 ${cny(provider.spentToday)} · `
+        detail = `${today}本月 ${cny(provider.spent)} / 预算 ${cny(provider.budget)}${provider.calls === undefined ? '' : ` · ${provider.calls} 次`}${source === '' ? '' : ` · ${source}`}`
       } else if (provider?.status === 'unavailable') {
         detail = text.noQuotaApi
       } else if (provider?.status === 'unconfigured') {

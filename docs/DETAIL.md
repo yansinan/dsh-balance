@@ -133,8 +133,14 @@ state never changes another provider's colour.
 ## Gemini
 
 Google AI Studio keys expose the models list but no balance or remaining-quota
-endpoint, and the LiteLLM spend log is unusable for polling (40–60 MB per call,
-no model filter). The provider is therefore reported as `unavailable` with
-`reason: no-quota-api`: the sidebar row shows `—` plus the explanation, and the
-chip links to `https://aistudio.google.com/apikey`. Adding a real cost readout
-would require a gateway-side aggregation endpoint.
+endpoint, so Gemini is shown as a **budget** rather than a balance.
+
+`gateway/gemini_spend.py` runs inside the existing LiteLLM container and is
+mounted at `/spend/gemini` by `start_litellm_with_metrics.py` — the same hook that
+mounts `/metrics`, which is why no extra container or proxy hop is needed. It
+aggregates `LiteLLM_SpendLogs.spend` for `gemini/*` over the current calendar
+month in `Asia/Shanghai`, converts USD→CNY (`GEMINI_USD_CNY`, default 7.2), and
+reports remaining against `GEMINI_BUDGET_CNY` (default 10), caching for 55 s so a
+60 s poll never hits Postgres twice per tick. Mounts happen at startup, so the
+route exists after the container is recreated; until then the plugin reports
+`unavailable` with `gateway:http-404`.

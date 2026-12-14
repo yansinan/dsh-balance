@@ -236,6 +236,7 @@ const GATEWAY_MINIMAX_PATH = '/quota/minimax'
 const GATEWAY_DEEPSEEK_PATH = '/balance/deepseek'
 const GATEWAY_STEPFUN_PATH = '/quota/stepfun'
 const GATEWAY_QWEN_PATH = '/quota/qwen'
+const GATEWAY_GEMINI_SPEND_PATH = '/spend/gemini'
 
 /** Read one JSON document from the gateway. */
 async function fetchGatewayJson(path) {
@@ -386,16 +387,37 @@ function parseQwenUsage(body) {
 }
 
 /**
- * Gemini quota. Google AI Studio keys expose no balance or remaining-quota
- * endpoint: the models list proves a key works, but there is no number to
- * report. Rather than invent one, the panel states the situation and links to
- * the console that does show usage.
+ * Gemini quota. Google exposes no balance endpoint for AI Studio keys, so the
+ * budget is tracked from the spend this gateway already records: the mounted
+ * /spend/gemini aggregate returns the month in CNY against GEMINI_BUDGET_CNY.
+ * When that route is missing the provider reports why instead of guessing.
  */
 async function geminiQuota() {
-  return {
-    status: 'unavailable',
-    reason: 'no-quota-api',
-    topUpUrl: GEMINI_TOP_UP_URL,
+  try {
+    const { status, body } = await fetchGatewayJson(GATEWAY_GEMINI_SPEND_PATH)
+    if (status === 200 && typeof body?.remaining === 'number') {
+      return {
+        status: 'ok',
+        kind: 'budget',
+        topUpUrl: GEMINI_TOP_UP_URL,
+        currency: body.currency ?? 'CNY',
+        budget: body.budget,
+        spent: body.monthSpend,
+        spentToday: body.todaySpend,
+        remaining: body.remaining,
+        percentUsed: body.percentUsed,
+        calls: body.calls,
+        rate: body.rate,
+        source: 'gateway',
+      }
+    }
+    return { status: 'unavailable', reason: `gateway:http-${status}`, topUpUrl: GEMINI_TOP_UP_URL }
+  } catch (error) {
+    return {
+      status: 'unavailable',
+      reason: `gateway:${describeFailure(error)}`,
+      topUpUrl: GEMINI_TOP_UP_URL,
+    }
   }
 }
 
