@@ -20,7 +20,7 @@ DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW
 | **MiniMax** | `MM` | 5 小时与周窗口，各带重置倒计时 | 网关 → 本地 Key |
 | **StepFun** | `SF` | Step Plan 订阅 Credits + 套餐名 + 到期 | 网关 → 本地 Key |
 | **Qwen** | `QW` | Token Plan 窗口（5h / 周 / 月）+ 重置倒计时 | 网关 → 本机 Cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI |
-| **Gemini** | `GM` | 无读数——Google 对 AI Studio Key 不提供余额/额度接口 | 显示 `—`，点击跳到 AI Studio |
+| **Gemini** | `GM` | 月度人民币预算的剩余额，由网关记录的花费折算 | 网关 `/spend/gemini`（取不到时显示 `—`） |
 
 **四家都统一走 LiteLLM 网关优先**，本地凭据只作兜底。这样凭据只在网关一处更新，
 不用在每台跑 DSH 的主机上重复维护。
@@ -233,10 +233,14 @@ curl http://127.0.0.1:4101/healthz                     # {"ok":true,"cookie":tru
 - StepFun 返回订阅 Credits，不是货币。
 - 千问额度依赖控制台会话，Cookie 会过期；在桥接主机上更新那一份文件
   （或重跑 `bl auth login --console`），所有客户端下次轮询即恢复。
-- Gemini 没有额度接口。Key 能列出模型（证明可用），但 Google 不返回余额或剩余额度；
-  LiteLLM 的 spend 日志单次 40–60 MB 且无法按模型过滤，不适合轮询。所以这一行只说明
-  现状并给出 AI Studio 链接，而不是编一个数字。若想看"花费"而非"额度"，需要在网关侧
-  另加一个聚合接口。
+- Gemini 没有额度接口：Key 能列出模型，但 Google 不返回余额。所以这一行是**预算**而不是余额。
+  `gateway/gemini_spend.py` 挂载在**现有**的 LiteLLM 进程里（与 `/metrics` 同一机制），
+  路径 `/spend/gemini`：按自然月（Asia/Shanghai）汇总 `LiteLLM_SpendLogs.spend` 中
+  `gemini/*` 的花费，用 `GEMINI_USD_CNY`（默认 7.2）折算人民币，与 `GEMINI_BUDGET_USD`
+  （**默认 10 美元/自然月**，约 ¥72）比较。插件显示的是剩余人民币，因此沿用原有的金额
+  告警阈值。
+- 该路由只在容器启动时挂载，因此会在**下一次 LiteLLM 容器启动**后自动出现，其它事情都不
+  需要重启。在那之前这一行回退为 `—`，悬停显示 `gateway:http-404`。
 - 读数是 Web UI 界面，headless profile 下不显示。
 
 ## 许可证
