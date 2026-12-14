@@ -1,6 +1,6 @@
 {
   "name": "dsh-balance-readout",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Provider balance and quota (DeepSeek, MiniMax, StepFun, Qwen) for the DeepSeek Harness Web UI, read through a LiteLLM gateway.",
   "license": "MIT",
   "repository": {
