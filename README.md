@@ -18,7 +18,7 @@ DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW
 | **MiniMax** | `MM` | 5-hour and weekly windows, each with a reset countdown | gateway → local key |
 | **StepFun** | `SF` | Step Plan subscription credits + plan name + expiry | gateway → local key |
 | **Qwen** | `QW` | Token Plan windows (5h / week / month) + reset countdown | gateway → local cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI |
-| **Gemini** | `GM` | remaining of a CNY monthly budget, computed from gateway-recorded spend | gateway `/spend/gemini` (falls back to `—`) |
+| **Gemini** | `GM` | no reading — Google publishes no balance or quota endpoint for AI Studio keys | shown as `—`, links to AI Studio |
 
 **All four read through the LiteLLM gateway first.** A local credential is only a
 fallback, so a credential is refreshed in one place — the gateway — instead of on
@@ -250,14 +250,12 @@ flag). Bump `version` first, then `npm publish`.
 - Qwen quota needs a console session; cookies expire. Fix the one file (or
   re-run `bl auth login --console`) on the bridge host and every client recovers
   on the next poll.
-- Gemini has no quota API: a key can list models but Google returns no balance.
-  The readout is therefore a **budget**, not a balance. `gateway/gemini_spend.py`
-  is mounted inside the existing LiteLLM proxy (same mechanism as `/metrics`) at
-  `/spend/gemini`; it sums `LiteLLM_SpendLogs.spend` for `gemini/*` models this
-  calendar month (Asia/Shanghai), converts USD→CNY with `GEMINI_USD_CNY`
-  (default 7.2) and compares against `GEMINI_BUDGET_CNY` (default 10). The plugin
-  shows the remaining CNY, so the existing money thresholds apply. Until that
-  route is mounted the row falls back to `—` with the reason.
+- Gemini has no quota API. A key can list models (proving it works) but Google
+  returns no balance or remaining-quota signal, and the LiteLLM spend log is far
+  too large to poll (40–60 MB per call, no model filter). The row therefore
+  states the situation and links to AI Studio instead of inventing a number. If
+  you want cost instead of quota, an aggregation endpoint would have to be added
+  on the gateway side.
 - The readouts are Web UI surfaces, so a headless profile shows nothing.
 
 ## License

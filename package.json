@@ -1,6 +1,6 @@
 {
   "name": "dsh-balance-readout",
-  "version": "1.7.0",
+  "version": "1.6.2",
   "description": "Provider balance and quota (DeepSeek, MiniMax, StepFun, Qwen) for the DeepSeek Harness Web UI, read through a LiteLLM gateway.",
   "license": "MIT",
   "repository": {
@@ -45,8 +45,7 @@
     "gateway/qwen-quota-bridge.py",
     "gateway/Dockerfile",
     "gateway/docker-compose.yml",
-    "gateway/.env.example",
-    "gateway/gemini_spend.py"
+    "gateway/.env.example"
   ],
   "dsh": {
     "bundle": {
