@@ -27,6 +27,8 @@ window.__ModuleLoader__.load({
         minimax: 'MiniMax 额度',
         stepfun: 'StepFun 订阅额度',
         qwen: 'Qwen Token Plan 额度',
+        gemini: 'Gemini 额度',
+        noQuotaApi: 'Google 未提供额度接口，用量请看 AI Studio',
         session: '5h',
         weekly: '周',
         weekShort: '周',
@@ -49,6 +51,8 @@ window.__ModuleLoader__.load({
         minimax: 'MiniMax quota',
         stepfun: 'StepFun subscription',
         qwen: 'Qwen Token Plan quota',
+        gemini: 'Gemini quota',
+        noQuotaApi: 'Google exposes no quota API; check usage in AI Studio',
         session: '5h',
         weekly: 'week',
         weekShort: 'W',
@@ -68,8 +72,8 @@ window.__ModuleLoader__.load({
       },
     }
 
-    const PROVIDERS = ['deepseek', 'minimax', 'stepfun', 'qwen']
-    const SHORT = { deepseek: 'DS', minimax: 'MM', stepfun: 'SF', qwen: 'QW' }
+    const PROVIDERS = ['deepseek', 'minimax', 'stepfun', 'qwen', 'gemini']
+    const SHORT = { deepseek: 'DS', minimax: 'MM', stepfun: 'SF', qwen: 'QW', gemini: 'GM' }
     const MONEY_WARN = 5
     const MONEY_DANGER = 1
     const PERCENT_WARN = 20
@@ -279,11 +283,20 @@ window.__ModuleLoader__.load({
     const sourceMark = (provider) =>
       provider?.source === 'gateway' ? ' (gateway)' : provider?.source === 'cli' ? ' (cli backup)' : ''
 
-    const providerTitle = (id, text) => id === 'deepseek' ? text.deepseek : id === 'minimax' ? text.minimax : id === 'stepfun' ? text.stepfun : text.qwen
+    const providerTitle = (id, text) => id === 'deepseek'
+      ? text.deepseek
+      : id === 'minimax'
+        ? text.minimax
+        : id === 'stepfun'
+          ? text.stepfun
+          : id === 'qwen'
+            ? text.qwen
+            : text.gemini
 
     const describeProvider = (id, provider, text, now) => {
       if (provider === undefined) return `${providerTitle(id, text)}: ${text.loading}`
       if (provider.status === 'unconfigured') return `${providerTitle(id, text)}: ${text.unconfigured}`
+      if (provider.status === 'unavailable') return `${providerTitle(id, text)}: ${text.noQuotaApi}`
       if (provider.status === 'failed') return `${providerTitle(id, text)}: ${text.failed} — ${provider.reason ?? ''}`
       const lines = []
       if (id === 'deepseek') {
@@ -330,6 +343,7 @@ window.__ModuleLoader__.load({
       minimax: ['minimax', 'minimax-subscripe', 'subscripe', 'cheep', 'minimax-m'],
       stepfun: ['stepfun', 'step', 'step-5', 'step-5-max'],
       qwen: ['qwen', 'qwen4', 'qwen4-max', 'auto'],
+      gemini: ['gemini', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-nano-banana-3', 'gemini-fast', 'gemini-image'],
     }
 
     /** Normalize a provider id or model id so aliases compare predictably. */
@@ -350,6 +364,7 @@ window.__ModuleLoader__.load({
       if (provider.includes('deepseek') || model.includes('deepseek')) return 'deepseek'
       if (provider.includes('minimax') || model.includes('subscripe') || model.includes('cheep')) return 'minimax'
       if (provider.includes('qwen') || model.includes('qwen')) return 'qwen'
+      if (provider.includes('gemini') || model.includes('gemini')) return 'gemini'
       return undefined
     }
 
@@ -377,6 +392,7 @@ window.__ModuleLoader__.load({
 
     const providerParts = (id, provider, text, now, compact, showLabel) => {
       if (provider?.status === 'failed') return [`${SHORT[id]} ✕`]
+      if (provider?.status === 'unavailable') return [compact ? '—' : `${SHORT[id]} —`]
       if (id === 'deepseek' && provider?.wallets?.length > 0) {
         return [compact ? shortMoney(provider.wallets[0]) : `${SHORT[id]} ${money(provider.wallets[0])}`]
       }
@@ -400,6 +416,7 @@ window.__ModuleLoader__.load({
 
     const summaryOf = (id, provider, text) => {
       if (provider?.status === 'failed') return `${SHORT[id]} ✕`
+      if (provider?.status === 'unavailable') return `${SHORT[id]} —`
       if (id === 'deepseek' && provider?.wallets?.length > 0) return `${SHORT[id]} ${shortMoney(provider.wallets[0])}`
       if (id === 'minimax' && provider?.status === 'ok') {
         const model = provider.models?.find(entry => entry.model === 'general') ?? provider.models?.[0]
@@ -551,7 +568,15 @@ window.__ModuleLoader__.load({
     const SidebarProviderRow = ({ id, provider, text, now }) => {
       const severity = severityOf(id, provider)
       const look = LOOK[severity]
-      const label = id === 'deepseek' ? 'DeepSeek' : id === 'minimax' ? 'MiniMax' : id === 'stepfun' ? 'StepFun' : 'Qwen'
+      const label = id === 'deepseek'
+        ? 'DeepSeek'
+        : id === 'minimax'
+          ? 'MiniMax'
+          : id === 'stepfun'
+            ? 'StepFun'
+            : id === 'qwen'
+              ? 'Qwen'
+              : 'Gemini'
       const source = provider?.source === 'gateway'
         ? 'gateway'
         : provider?.source === 'local'
@@ -564,6 +589,8 @@ window.__ModuleLoader__.load({
       if (provider?.status === 'failed') {
         value = '✕'
         detail = provider.reason ?? text.failed
+      } else if (provider?.status === 'unavailable') {
+        detail = text.noQuotaApi
       } else if (provider?.status === 'unconfigured') {
         detail = text.unconfigured
       } else if (id === 'deepseek' && provider?.wallets?.length > 0) {

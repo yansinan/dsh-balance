@@ -18,6 +18,7 @@ DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW
 | **MiniMax** | `MM` | 5-hour and weekly windows, each with a reset countdown | gateway → local key |
 | **StepFun** | `SF` | Step Plan subscription credits + plan name + expiry | gateway → local key |
 | **Qwen** | `QW` | Token Plan windows (5h / week / month) + reset countdown | gateway → local cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI |
+| **Gemini** | `GM` | no reading — Google publishes no balance or quota endpoint for AI Studio keys | shown as `—`, links to AI Studio |
 
 **All four read through the LiteLLM gateway first.** A local credential is only a
 fallback, so a credential is refreshed in one place — the gateway — instead of on
@@ -48,6 +49,7 @@ become a single dash), first by alias, then by substring:
 | MiniMax | `minimax`, `MiniMax.Subscripe`, `subscripe`, `cheep` |
 | StepFun | `stepfun`, `step`, `step-5`, `step-5-max` |
 | Qwen | `qwen`, `QWEN4`, `qwen4-max`, `AUTO` |
+| Gemini | `gemini`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-nano-banana-3` |
 
 An unknown model shows `—` instead of guessing. To add one, extend `MODEL_ALIASES`
 at the top of `client.js`.
@@ -248,6 +250,12 @@ flag). Bump `version` first, then `npm publish`.
 - Qwen quota needs a console session; cookies expire. Fix the one file (or
   re-run `bl auth login --console`) on the bridge host and every client recovers
   on the next poll.
+- Gemini has no quota API. A key can list models (proving it works) but Google
+  returns no balance or remaining-quota signal, and the LiteLLM spend log is far
+  too large to poll (40–60 MB per call, no model filter). The row therefore
+  states the situation and links to AI Studio instead of inventing a number. If
+  you want cost instead of quota, an aggregation endpoint would have to be added
+  on the gateway side.
 - The readouts are Web UI surfaces, so a headless profile shows nothing.
 
 ## License

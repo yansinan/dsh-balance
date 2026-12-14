@@ -129,3 +129,12 @@ state never changes another provider's colour.
   MiniMax `minimax` / `MiniMax.Subscripe` / `subscripe` / `cheep`; StepFun
   `stepfun` / `step` / `step-5`; Qwen `qwen` / `QWEN4` / `qwen4-max` / `AUTO`.
   Unknown models render `—` rather than guessing.
+
+## Gemini
+
+Google AI Studio keys expose the models list but no balance or remaining-quota
+endpoint, and the LiteLLM spend log is unusable for polling (40–60 MB per call,
+no model filter). The provider is therefore reported as `unavailable` with
+`reason: no-quota-api`: the sidebar row shows `—` plus the explanation, and the
+chip links to `https://aistudio.google.com/apikey`. Adding a real cost readout
+would require a gateway-side aggregation endpoint.

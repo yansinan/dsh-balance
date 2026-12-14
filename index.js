@@ -67,6 +67,9 @@ const MINIMAX_KEY_REFS = ['MINIMAX_API_KEY', 'MINIMAX_CN_API_KEY', 'MINIMAX_SUBS
 /** Credential references that may hold the StepFun Step Plan key. */
 const STEPFUN_KEY_REFS = ['STEPFUN_API_KEY', 'STEP_API_KEY']
 
+/** Gemini has no balance endpoint; this is where usage actually lives. */
+const GEMINI_TOP_UP_URL = 'https://aistudio.google.com/apikey'
+
 /** Qwen quota uses a console session cookie, not the inference API key. */
 const QWEN_COOKIE_REFS = ['BAILIAN_CONSOLE_COOKIE', 'QWEN_CONSOLE_COOKIE', 'ALIBABA_TOKEN_PLAN_COOKIE']
 
@@ -383,6 +386,20 @@ function parseQwenUsage(body) {
 }
 
 /**
+ * Gemini quota. Google AI Studio keys expose no balance or remaining-quota
+ * endpoint: the models list proves a key works, but there is no number to
+ * report. Rather than invent one, the panel states the situation and links to
+ * the console that does show usage.
+ */
+async function geminiQuota() {
+  return {
+    status: 'unavailable',
+    reason: 'no-quota-api',
+    topUpUrl: GEMINI_TOP_UP_URL,
+  }
+}
+
+/**
  * Qwen quota. The gateway is the primary source: it runs the single bridge
  * container that owns the one cookie copy, so every host reads the same value
  * and nothing has to be re-maintained on the LiteLLM side. The local cookie is
@@ -646,8 +663,8 @@ export function apply(ctx) {
   const snapshot = async (force) => {
     const now = Date.now()
     if (!force && cached.value !== undefined && now - cached.at < cached.ttl) return cached.value
-    const [deepseek, minimax, stepfun, qwen] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx), stepfunQuota(ctx), qwenQuota(ctx)])
-    const value = { deepseek, minimax, stepfun, qwen, fetchedAt: new Date().toISOString() }
+    const [deepseek, minimax, stepfun, qwen, gemini] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx), stepfunQuota(ctx), qwenQuota(ctx), geminiQuota(ctx)])
+    const value = { deepseek, minimax, stepfun, qwen, gemini, fetchedAt: new Date().toISOString() }
     const failed = deepseek.status === 'failed' || minimax.status === 'failed' || stepfun.status === 'failed' || qwen.status === 'failed'
     cached = { at: now, ttl: failed ? FAILED_CACHE_MS : CACHE_MS, value }
     return value
