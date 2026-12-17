@@ -17,12 +17,17 @@ DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW
 | **DeepSeek** | `DS` | account balance per currency | gateway → local key |
 | **MiniMax** | `MM` | 5-hour and weekly windows, each with a reset countdown | gateway → local key |
 | **StepFun** | `SF` | Step Plan subscription credits + plan name + expiry | gateway → local key |
-| **Qwen** | `QW` | Token Plan windows (5h / week / month) + reset countdown | gateway → local cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI |
+| **Qwen** | `QW` | Token Plan windows (5h / week / month) + reset countdown | gateway → local cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI; key 0 empty → Mintgreen account |
 | **Gemini** | `GM` | remaining of a CNY monthly budget, computed from gateway-recorded spend | gateway `/spend/gemini` (falls back to `—`) |
 
 **All four read through the LiteLLM gateway first.** A local credential is only a
 fallback, so a credential is refreshed in one place — the gateway — instead of on
 every host that runs DSH.
+
+Qwen has a backup account: key 0 (Qianwen platform) is read first and, once its
+remaining quota reaches 0, the reading switches to the Mintgreen account on the
+Bailian console — the same order LiteLLM's fallback chain uses. The plan name
+shows `(Mintgreen)` while the backup is active.
 
 Surfaces:
 
@@ -113,7 +118,8 @@ Environment overrides:
 | Variable | Default | Meaning |
 |---|---|---|
 | `DSH_BALANCE_GATEWAY` | `http://serverhome.tail2e6efb.ts.net/litellm/hermes` | gateway base URL |
-| `DSH_BALANCE_QWEN_COOKIE_FILE` | `~/.dsh/qwen-console-cookie` | Qwen console cookie file |
+| `DSH_BALANCE_QWEN_COOKIE_FILE` | `~/.dsh/qwen-console-cookie` | Qwen key 0 console cookie file (Qianwen platform) |
+| `DSH_BALANCE_QWEN_COOKIE_FILE_ALT` | `~/.dsh/qwen-console-cookie-mintgreen` | Mintgreen fallback console cookie (Bailian console) |
 | `DSH_BALANCE_BL_BIN` | `bl` | official Bailian CLI used as the last-resort Qwen path |
 
 ## Gateway
@@ -168,9 +174,9 @@ carries a second, independent path through the official CLI:
 
 | Path | What it does |
 |---|---|
-| `GET /healthz` | `{ok, cookie, cli}` — which paths are usable |
+| `GET /healthz` | `{ok, cookie, backup, cli}` — which paths are usable |
 | `GET /quota/qwen/sectoken` | resolve the console `sec_token` |
-| `POST /quota/qwen` | cookie first, CLI second |
+| `POST /quota/qwen` | key 0 cookie first; at 0% switches to the Mintgreen cookie (`qwen_account`) |
 | `GET /quota/qwen/cli` | CLI only, for diagnosing the backup |
 
 ```sh
@@ -181,6 +187,11 @@ chmod 600 ~/.dsh/qwen-console-cookie
 docker compose up -d --build
 curl http://127.0.0.1:4101/healthz                    # {"ok":true,"cookie":true,"cli":true}
 ```
+
+The bridge mounts **two** cookie files: `QWEN_BRIDGE_COOKIE_FILE` (key 0, Qianwen
+platform) and `QWEN_BRIDGE_COOKIE_FILE_ALT` (Mintgreen, Bailian console). Key 0 is
+queried first; when its remaining quota is 0 the bridge answers with the
+Mintgreen reading and tags the envelope `qwen_account: mintgreen`.
 
 The image is `python:3.13-slim` (the `bl` binary is glibc-only), runs unprivileged
 with `cap_drop: ALL` and a read-only rootfs, and mounts `bl` read-only plus its

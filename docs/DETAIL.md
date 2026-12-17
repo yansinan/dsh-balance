@@ -145,3 +145,22 @@ reports remaining against `GEMINI_BUDGET_USD` (default 10 USD ≈ ¥72), caching
 try/except so a failure can never stop the proxy from starting. Mounts happen at startup, so the
 route exists after the container is recreated; until then the plugin reports
 `unavailable` with `gateway:http-404`.
+
+## Qwen backup account (Mintgreen)
+
+Qwen has a second Token Plan subscription on a different account, living on the
+Bailian console (not on the Qianwen platform). The display follows LiteLLM's
+fallback order:
+
+1. read key 0 from the Qianwen console (`cs-data.qianwenai.com`, cookie
+   `~/.dsh/qwen-console-cookie`);
+2. if key 0 answers with 0 remaining (or cannot be read), read Mintgreen from
+   `bailian-cs.console.aliyun.com` (cookie `~/.dsh/qwen-console-cookie-mintgreen`,
+   `commodityCode sfm_tokenplansolo_public_cn`, `consoleSite BAILIAN_ALIYUN`);
+3. otherwise fall through to the local cookie / `bl` CLI as before.
+
+Both the gateway bridge (`QWEN_BRIDGE_COOKIE_FILE_ALT`) and the plugin's local
+path (`DSH_BALANCE_QWEN_COOKIE_FILE_ALT`) implement the same order, so the two
+reads stay consistent. When the backup is in use the envelope is tagged
+`qwen_account: "mintgreen"` and the plan name becomes
+`Qwen Token Plan (Mintgreen)`.

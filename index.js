@@ -54,6 +54,11 @@ const QWEN_CONSOLE_API = 'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage'
 const QWEN_TOP_UP_URL = 'https://platform.qianwenai.com/home/analytics/token-plan/individual'
 const QWEN_BROWSER_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
+/** Backup Qwen account (Mintgreen) on the Bailian console: used once key 0 is empty. */
+const QWEN_BACKUP_CONSOLE_URL = 'https://bailian-cs.console.aliyun.com/data/api.json'
+const QWEN_BACKUP_ORIGIN = 'https://bailian.console.aliyun.com'
+const QWEN_BACKUP_COMMODITY = 'sfm_tokenplansolo_public_cn'
+
 /** MiniMax console page that manages the plan (upgrade, renewal, top-up). */
 const MINIMAX_PLAN_URL = 'https://platform.minimaxi.com/console/plan'
 const MINIMAX_PLAN_URL_GLOBAL = 'https://platform.minimax.io/console/plan'
@@ -80,6 +85,10 @@ const QWEN_COOKIE_REFS = ['BAILIAN_CONSOLE_COOKIE', 'QWEN_CONSOLE_COOKIE', 'ALIB
  */
 const QWEN_COOKIE_FILE = process.env.DSH_BALANCE_QWEN_COOKIE_FILE
   ?? '~/.dsh/qwen-console-cookie'
+
+/** Same idea for the fallback account, one file next to the primary cookie. */
+const QWEN_BACKUP_COOKIE_FILE = process.env.DSH_BALANCE_QWEN_COOKIE_FILE_ALT
+  ?? '~/.dsh/qwen-console-cookie-mintgreen'
 
 /** Official Bailian CLI, used only as a backup when the cookie paths fail. */
 const QWEN_BL_BIN = process.env.DSH_BALANCE_BL_BIN ?? 'bl'
@@ -143,17 +152,27 @@ function qwenCliQuota() {
   })
 }
 
-/** Read the Qwen console cookie from the shared file, if present. */
-function readQwenCookieFile() {
-  const path = QWEN_COOKIE_FILE.startsWith('~')
-    ? join(homedir(), QWEN_COOKIE_FILE.slice(2))
-    : QWEN_COOKIE_FILE
+/** Read a console cookie from the shared file, if present. */
+function readCookieFile(spec) {
+  const path = spec.startsWith('~')
+    ? join(homedir(), spec.slice(2))
+    : spec
   try {
     const value = readFileSync(path, 'utf8').trim()
     return value === '' ? undefined : value
   } catch {
     return undefined
   }
+}
+
+/** Read the Qwen console cookie from the shared file, if present. */
+function readQwenCookieFile() {
+  return readCookieFile(QWEN_COOKIE_FILE)
+}
+
+/** Read the fallback (Mintgreen) console cookie from its shared file. */
+function readQwenBackupCookieFile() {
+  return readCookieFile(QWEN_BACKUP_COOKIE_FILE)
 }
 const QWEN_SEC_TOKEN_REFS = ['BAILIAN_CONSOLE_SECTOKEN', 'BAILIAN_CONSOLE_SEC_TOKEN', 'QWEN_CONSOLE_SEC_TOKEN', 'QWEN_CLOUD_SEC_TOKEN']
 
@@ -354,6 +373,61 @@ async function fetchQwenConsole(cookie, secToken) {
   }
 }
 
+/** Query the fallback (Mintgreen) account on the Bailian console by cookie. */
+async function fetchQwenBackupConsole(cookie) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  try {
+    const url = `${QWEN_BACKUP_CONSOLE_URL}?product=sfm_bailian&action=BroadScopeAspnGateway&api=${encodeURIComponent(QWEN_CONSOLE_API)}`
+    const params = JSON.stringify({
+      Api: QWEN_CONSOLE_API,
+      V: '1.0',
+      Data: {
+        commodityCode: QWEN_BACKUP_COMMODITY,
+        cornerstoneParam: {
+          console: 'ONE_CONSOLE',
+          consoleSite: 'BAILIAN_ALIYUN',
+          domain: 'bailian.console.aliyun.com',
+          productCode: 'p_efm',
+          protocol: 'V2',
+          switchUserType: 3,
+        },
+      },
+    })
+    const response = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie,
+        origin: QWEN_BACKUP_ORIGIN,
+        referer: `${QWEN_BACKUP_ORIGIN}/`,
+        'user-agent': QWEN_BROWSER_UA,
+      },
+      body: new URLSearchParams({
+        product: 'sfm_bailian',
+        action: 'BroadScopeAspnGateway',
+        sec_token: '',
+        region: 'cn-beijing',
+        params,
+      }).toString(),
+    })
+    const text = await response.text()
+    let body
+    try { body = JSON.parse(text) } catch { body = undefined }
+    return { status: response.status, body }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Mark which Qwen account a parsed reading came from. */
+function markQwenAccount(parsed, account) {
+  if (account !== 'mintgreen') return parsed
+  return { ...parsed, planName: 'Qwen Token Plan (Mintgreen)', account: 'mintgreen' }
+}
+
 /** Unwrap and normalize QwenCloud's personal Token Plan usage windows. */
 function parseQwenUsage(body) {
   const envelope = body?.data?.DataV2?.data
@@ -437,23 +511,53 @@ async function qwenQuota(ctx) {
   try {
     const { status, body } = await fetchGatewayForm(GATEWAY_QWEN_PATH, qwenConsoleForm(secToken?.value))
     const parsed = status === 200 ? parseQwenUsage(body) : undefined
-    if (parsed !== undefined) return { ...parsed, source: 'gateway' }
+    if (parsed !== undefined) return { ...markQwenAccount(parsed, body?.qwen_account), source: 'gateway' }
     reasons.push(`gateway:http-${status}`)
     if (status === 404) reasons.push('gateway:route-missing')
   } catch (error) {
     reasons.push(`gateway:${describeFailure(error)}`)
   }
 
+  const backupCookie = readQwenBackupCookieFile()
   if (cookie === undefined) {
     reasons.push('local:missing-console-cookie')
   } else {
     try {
       const { status, body } = await fetchQwenConsole(cookie.value, secToken?.value)
       const parsed = status === 200 ? parseQwenUsage(body) : undefined
-      if (parsed !== undefined) return { ...parsed, source: 'local' }
+      if (parsed !== undefined && parsed.remainingPercent > 0) return { ...parsed, source: 'local' }
+      if (parsed !== undefined) {
+        reasons.push('local:key0-exhausted')
+        if (backupCookie === undefined) return { ...parsed, source: 'local' }
+        try {
+          const alt = await fetchQwenBackupConsole(backupCookie)
+          const altParsed = alt.status === 200 ? parseQwenUsage(alt.body) : undefined
+          if (altParsed !== undefined) {
+            return { ...markQwenAccount(altParsed, 'mintgreen'), source: 'local' }
+          }
+          reasons.push(`local:mintgreen-http-${alt.status}`)
+        } catch (error) {
+          reasons.push(`local:mintgreen-${describeFailure(error)}`)
+        }
+        return { ...parsed, source: 'local' }
+      }
       reasons.push(`local:http-${status}`)
     } catch (error) {
       reasons.push(`local:${describeFailure(error)}`)
+    }
+  }
+
+  // key0 could not be read: still try the fallback account before the CLI.
+  if (backupCookie !== undefined) {
+    try {
+      const alt = await fetchQwenBackupConsole(backupCookie)
+      const altParsed = alt.status === 200 ? parseQwenUsage(alt.body) : undefined
+      if (altParsed !== undefined) {
+        return { ...markQwenAccount(altParsed, 'mintgreen'), source: 'local' }
+      }
+      reasons.push(`local:mintgreen-http-${alt.status}`)
+    } catch (error) {
+      reasons.push(`local:mintgreen-${describeFailure(error)}`)
     }
   }
 

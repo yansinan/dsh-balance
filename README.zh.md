@@ -12,18 +12,22 @@ Qwen Token Plan 额度。
 DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW 80%↻31d11h ↗ · ⟳
 ```
 
-## 当前状态（v1.6.1）
+## 当前状态（v1.8.0）
 
 | 提供方 | 显示为 | 内容 | 取数顺序 |
 |---|---|---|---|
 | **DeepSeek** | `DS` | 各币种账户余额 | 网关 → 本地 Key |
 | **MiniMax** | `MM` | 5 小时与周窗口，各带重置倒计时 | 网关 → 本地 Key |
 | **StepFun** | `SF` | Step Plan 订阅 Credits + 套餐名 + 到期 | 网关 → 本地 Key |
-| **Qwen** | `QW` | Token Plan 窗口（5h / 周 / 月）+ 重置倒计时 | 网关 → 本机 Cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI |
+| **Qwen** | `QW` | Token Plan 窗口（5h / 周 / 月）+ 重置倒计时 | 网关 → 本机 Cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI；key 0 用尽 → Mintgreen 账号 |
 | **Gemini** | `GM` | 月度人民币预算的剩余额，由网关记录的花费折算 | 网关 `/spend/gemini`（取不到时显示 `—`） |
 
 **四家都统一走 LiteLLM 网关优先**，本地凭据只作兜底。这样凭据只在网关一处更新，
 不用在每台跑 DSH 的主机上重复维护。
+
+Qwen 有一个备用账号：先读 key 0（千问平台），剩余额度归零后自动改读百炼控制台上的
+Mintgreen 账号——与 LiteLLM fallback 链的顺序一致。备用账号生效时套餐名会显示
+`(Mintgreen)`。
 
 展示位置：
 
@@ -107,7 +111,8 @@ refs:
 | 变量 | 默认值 | 含义 |
 |---|---|---|
 | `DSH_BALANCE_GATEWAY` | `http://serverhome.tail2e6efb.ts.net/litellm/hermes` | 网关地址 |
-| `DSH_BALANCE_QWEN_COOKIE_FILE` | `~/.dsh/qwen-console-cookie` | 千问控制台 Cookie 文件 |
+| `DSH_BALANCE_QWEN_COOKIE_FILE` | `~/.dsh/qwen-console-cookie` | Qwen key 0 的千问控制台 Cookie 文件 |
+| `DSH_BALANCE_QWEN_COOKIE_FILE_ALT` | `~/.dsh/qwen-console-cookie-mintgreen` | Mintgreen 备用账号的百炼控制台 Cookie |
 | `DSH_BALANCE_BL_BIN` | `bl` | 千问最后的兜底 CLI |
 
 ## 网关

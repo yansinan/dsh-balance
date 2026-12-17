@@ -41,6 +41,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 USER_INFO_URL = 'https://platform-home.qianwenai.com/tool/user/info.json'
 USAGE_URL = 'https://cs-data.qianwenai.com/data/api.json'
+# Backup account (Mintgreen) lives on the Bailian console, not on Qianwen.
+BACKUP_USAGE_URL = 'https://bailian-cs.console.aliyun.com/data/api.json'
+BACKUP_ORIGIN = 'https://bailian.console.aliyun.com'
+BACKUP_COMMODITY_CODE = 'sfm_tokenplansolo_public_cn'
 USAGE_API = 'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage'
 COMMODITY_CODE = os.environ.get('QWEN_BRIDGE_COMMODITY_CODE', 'sfm_tokenplansolo_public_intl')
 BROWSER_UA = (
@@ -71,6 +75,21 @@ def cookie() -> str:
             except OSError:
                 value = ''
     # Tolerate an accidentally copied "Cookie: " prefix.
+    if value.lower().startswith('cookie:'):
+        value = value.split(':', 1)[1].strip()
+    return value
+
+
+def backup_cookie() -> str:
+    """Console session cookie of the Mintgreen (Bailian) account."""
+    value = os.environ.get('BAILIAN_CONSOLE_COOKIE_ALT', '').strip()
+    if not value:
+        path = os.environ.get('QWEN_BRIDGE_COOKIE_FILE_ALT', '/run/qwen-bridge/cookie-mintgreen').strip()
+        if path:
+            try:
+                value = open(path, encoding='utf-8').read().strip()
+            except OSError:
+                value = ''
     if value.lower().startswith('cookie:'):
         value = value.split(':', 1)[1].strip()
     return value
@@ -196,6 +215,68 @@ def cli_usage() -> dict:
     }
 
 
+def backup_usage() -> dict:
+    """Usage of the Mintgreen account, queried on the Bailian console gateway.
+
+    Bailian accepts the console cookie on its own; no sec_token is required.
+    """
+    cookie_value = backup_cookie()
+    if not cookie_value:
+        raise RuntimeError('mintgreen cookie not configured')
+    body = json.dumps({
+        'Api': USAGE_API,
+        'V': '1.0',
+        'Data': {
+            'commodityCode': BACKUP_COMMODITY_CODE,
+            'cornerstoneParam': {
+                'console': 'ONE_CONSOLE',
+                'consoleSite': 'BAILIAN_ALIYUN',
+                'domain': 'bailian.console.aliyun.com',
+                'productCode': 'p_efm',
+                'protocol': 'V2',
+                'switchUserType': 3,
+            },
+        },
+    })
+    form = urllib.parse.urlencode({
+        'product': 'sfm_bailian',
+        'action': 'BroadScopeAspnGateway',
+        'sec_token': '',
+        'region': 'cn-beijing',
+        'params': body,
+    }).encode()
+    query = urllib.parse.urlencode({'product': 'sfm_bailian', 'action': 'BroadScopeAspnGateway', 'api': USAGE_API})
+    return request_json(
+        f'{BACKUP_USAGE_URL}?{query}',
+        data=form,
+        extra={
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Cookie': cookie_value,
+            'Origin': BACKUP_ORIGIN,
+            'Referer': BACKUP_ORIGIN + '/',
+        },
+    )
+
+
+def remaining_percent(envelope: dict) -> float | None:
+    """Smallest remaining share across the windows an envelope reports."""
+    usage = (((envelope or {}).get('data') or {}).get('DataV2') or {}).get('data') or {}
+    inner = usage.get('data')
+    if not isinstance(inner, dict):
+        return None
+    values = []
+    for key, raw in inner.items():
+        if not (key.startswith('per') and key.endswith('Percentage')):
+            continue
+        try:
+            percent = float(raw)
+        except (TypeError, ValueError):
+            continue
+        used = percent if percent > 1 else percent * 100
+        values.append(100.0 - used)
+    return None if not values else max(0.0, min(values))
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'qwen-quota-bridge/1.0'
     protocol_version = 'HTTP/1.1'
@@ -221,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200, {
                 'ok': True,
                 'cookie': bool(cookie()),
+                'backup': bool(backup_cookie()),
                 'cli': cli_available(),
             })
             return
@@ -252,17 +334,48 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get('content-length') or 0)
         body = incoming(self.rfile.read(length), self.headers.get('content-type', ''))
         reasons: list[str] = []
+        primary = None
         if cookie():
             try:
                 token = str(body.get('sec_token') or '') or sec_token()
-                self.respond(200, usage(token, body.get('params')))
-                return
+                primary = usage(token, body.get('params'))
             except urllib.error.HTTPError as error:
                 reasons.append(f'cookie:upstream HTTP {error.code}')
             except Exception as error:  # noqa: BLE001 - short reason only
                 reasons.append(f'cookie:{type(error).__name__}: {str(error)[:120]}')
         else:
             reasons.append('cookie:not configured')
+
+        if primary is not None:
+            remaining = remaining_percent(primary)
+            if remaining is None or remaining > 0:
+                primary['qwen_account'] = 'key0'
+                self.respond(200, primary)
+                return
+            # key0 is used up: show the account LiteLLM will fall back to.
+            try:
+                envelope = backup_usage()
+                envelope['qwen_account'] = 'mintgreen'
+                self.respond(200, envelope)
+                return
+            except Exception as error:  # noqa: BLE001
+                reasons.append(f'mintgreen:{type(error).__name__}: {str(error)[:120]}')
+                primary['qwen_account'] = 'key0'
+                self.respond(200, primary)
+                return
+
+        # key0 is unreadable: try the fallback account, then the CLI session.
+        if backup_cookie():
+            try:
+                envelope = backup_usage()
+                envelope['qwen_account'] = 'mintgreen'
+                self.respond(200, envelope)
+                return
+            except Exception as error:  # noqa: BLE001
+                reasons.append(f'mintgreen:{type(error).__name__}: {str(error)[:120]}')
+        else:
+            reasons.append('mintgreen:not configured')
+
         if cli_available():
             try:
                 self.respond(200, cli_usage())

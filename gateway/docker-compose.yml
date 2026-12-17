@@ -22,12 +22,16 @@ services:
     volumes:
       # Console session cookie, kept outside this repository and mounted read-only.
       - "${QWEN_BRIDGE_COOKIE_FILE:-/home/dr/.dsh/qwen-console-cookie}:/run/qwen-bridge/cookie:ro"
+      # Fallback account (Mintgreen, Bailian console). Second script in the chain:
+      # only read once key 0 reports no budget left.
+      - "${QWEN_BRIDGE_COOKIE_FILE_ALT:-/home/dr/.dsh/qwen-console-cookie-mintgreen}:/run/qwen-bridge/cookie-mintgreen:ro"
       # Official CLI binary and its config: the second, independent quota path.
       # Config is shared read-write so a re-login on the host is picked up here.
       - "${QWEN_BRIDGE_BL_BIN:-/home/dr/.local/share/bailian-cli/versions/2.22.0/bl}:/usr/local/bin/bl:ro"
       - "${QWEN_BRIDGE_BL_HOME:-/home/dr/.bailian}:/home/bridge/.bailian"
     environment:
       QWEN_BRIDGE_COOKIE_FILE: /run/qwen-bridge/cookie
+      QWEN_BRIDGE_COOKIE_FILE_ALT: /run/qwen-bridge/cookie-mintgreen
       # Optional shared secret. LiteLLM sends it as x-qwen-bridge-token when set.
       QWEN_BRIDGE_TOKEN: "${QWEN_BRIDGE_TOKEN:-}"
       QWEN_BRIDGE_BL_BIN: /usr/local/bin/bl
