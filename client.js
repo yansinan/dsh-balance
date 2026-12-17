@@ -6,8 +6,8 @@
  * - Sidebar footer: every provider, always visible.
  *
  * The Host owns the credentials and serves one authenticated snapshot route;
- * the browser only receives numbers. A failed read retries every 15 seconds,
- * a good read every 60 seconds.
+ * the browser only receives numbers. A failed provider is retried every 15
+ * seconds; providers with a good reading keep their 60-second cache.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-balance-readout',
@@ -111,7 +111,9 @@ window.__ModuleLoader__.load({
     const schedule = () => {
       if (!started) return
       clearTimeout(pollTimer)
-      pollTimer = setTimeout(() => { load(failed) }, failed ? RETRY_MS : POLL_MS)
+      // Automatic polls never force a refresh: the Host keeps each provider's
+      // own TTL, so one failing provider cannot re-read the healthy ones.
+      pollTimer = setTimeout(() => { load(false) }, failed ? RETRY_MS : POLL_MS)
     }
 
     const load = async (force) => {
@@ -150,7 +152,7 @@ window.__ModuleLoader__.load({
       if (!started) {
         started = true
         clockTimer = setInterval(() => { publish({ ...state, now: Date.now() }) }, 30_000)
-        load(failed)
+        load(false)
       }
       return () => {
         listeners.delete(listener)

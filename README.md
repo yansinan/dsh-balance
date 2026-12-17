@@ -39,8 +39,10 @@ Surfaces:
 - Every readout links to that provider's top-up or account page; hovering shows
   the full figures, reset/expiry time and data source; `⟳` forces a refresh.
 
-Polling: every 60 s, or every 15 s after a failure (the retry bypasses the cache,
-so a recovered provider turns green immediately). Countdowns refresh every 30 s.
+Polling: every 60 s; a provider that failed is retried every 15 s while the
+other providers keep their 60-second cache, so one failing provider cannot
+re-read the healthy ones. `⟳` forces every provider to be read again.
+Countdowns refresh every 30 s.
 
 ## Which model maps to which provider
 
@@ -228,8 +230,8 @@ Thresholds are constants at the top of `client.js` (`MONEY_WARN`, `MONEY_DANGER`
 
 One package, two halves:
 
-- **Host** (`index.js`) — reads credentials, queries the gateway, caches the
-  snapshot for 60 s (10 s after a failure), and serves `/api/balance/snapshot`
+- **Host** (`index.js`) — reads credentials, queries the gateway, caches each
+  provider for 60 s (10 s after that provider failed), and serves `/api/balance/snapshot`
   behind DSH's own connection admission (same browser session cookie as the rest
   of the Web UI).
 - **Client** (`client.js`) — registers the chat-header readout, the New Session

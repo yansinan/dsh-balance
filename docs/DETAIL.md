@@ -38,8 +38,9 @@ StepFun   89%   1.4B / 1.6B credits · Token Plan Plus Monthly · expires 29d22h
 
 Each readout links to that provider's top-up or account page. Hovering shows the
 full figures, reset/expiry time and data source; `⟳` forces a refresh. The readout
-polls every 60 seconds, retries a failed read every 15 seconds with a fresh
-provider read, and updates countdowns every 30 seconds.
+polls every 60 seconds; a provider that failed is retried every 15 seconds while
+the healthy providers stay cached for their full 60 seconds, and countdowns
+update every 30 seconds.
 
 ## Where the numbers come from
 

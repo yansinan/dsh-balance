@@ -782,18 +782,29 @@ async function minimaxQuota(ctx) {
 /** Host half of the bundle. */
 export const inject = ['webServer', 'connection', 'credentials']
 
-/** Register the authenticated snapshot route and keep a short-lived cache. */
+/** Register the authenticated snapshot route and keep a per-provider cache. */
 export function apply(ctx) {
-  let cached = { at: 0, ttl: CACHE_MS, value: undefined }
+  const providerCache = new Map()
+
+  /** Reuse a provider's own result for its TTL; a failed read retries sooner. */
+  const readProvider = async (id, read, force) => {
+    const now = Date.now()
+    const hit = providerCache.get(id)
+    if (!force && hit !== undefined && now - hit.at < hit.ttl) return hit.value
+    const value = await read()
+    providerCache.set(id, { at: Date.now(), ttl: value.status === 'failed' ? FAILED_CACHE_MS : CACHE_MS, value })
+    return value
+  }
 
   const snapshot = async (force) => {
-    const now = Date.now()
-    if (!force && cached.value !== undefined && now - cached.at < cached.ttl) return cached.value
-    const [deepseek, minimax, stepfun, qwen, gemini] = await Promise.all([deepseekBalance(ctx), minimaxQuota(ctx), stepfunQuota(ctx), qwenQuota(ctx), geminiQuota(ctx)])
-    const value = { deepseek, minimax, stepfun, qwen, gemini, fetchedAt: new Date().toISOString() }
-    const failed = deepseek.status === 'failed' || minimax.status === 'failed' || stepfun.status === 'failed' || qwen.status === 'failed'
-    cached = { at: now, ttl: failed ? FAILED_CACHE_MS : CACHE_MS, value }
-    return value
+    const [deepseek, minimax, stepfun, qwen, gemini] = await Promise.all([
+      readProvider('deepseek', () => deepseekBalance(ctx), force),
+      readProvider('minimax', () => minimaxQuota(ctx), force),
+      readProvider('stepfun', () => stepfunQuota(ctx), force),
+      readProvider('qwen', () => qwenQuota(ctx), force),
+      readProvider('gemini', () => geminiQuota(ctx), force),
+    ])
+    return { deepseek, minimax, stepfun, qwen, gemini, fetchedAt: new Date().toISOString() }
   }
 
   ctx.effect(() => ctx.webServer.register({
