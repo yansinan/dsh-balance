@@ -167,6 +167,45 @@ general_settings:
 > reloads with `docker compose up -d`. Only a change to `path` / `target` /
 > `methods` itself waits for the proxy to reload `config.yaml`.
 
+### Prefix-free quota endpoints
+
+The same quota reads are also exposed at the root of the LiteLLM host, without
+the `/litellm/hermes` prefix, so other scripts and services can call them
+directly:
+
+| URL | Method | Returns |
+|---|---|---|
+| `https://litellm.tail2e6efb.ts.net/balance/deepseek` | GET | DeepSeek balance |
+| `https://litellm.tail2e6efb.ts.net/quota/minimax` | GET | MiniMax windows |
+| `https://litellm.tail2e6efb.ts.net/quota/stepfun` | GET | StepFun subscription |
+| `https://litellm.tail2e6efb.ts.net/quota/qwen` | POST | Qwen Token Plan envelope |
+| `https://litellm.tail2e6efb.ts.net/spend/gemini` | GET | Gemini monthly budget |
+| `https://litellm.tail2e6efb.ts.net/quota/all` | GET | all providers in one JSON (alias: `/quota`) |
+
+`GET /quota/all` returns one object with every provider's raw body:
+
+```json
+{
+  "fetchedAt": "2026-12-18T00:00:00.000000+00:00",
+  "ok": true,
+  "providers": {
+    "deepseek": { "ok": true, "status": 200, "body": { "balance_infos": [] } },
+    "minimax": { "ok": true, "status": 200, "body": { "model_remains": [] } },
+    "stepfun": { "ok": true, "status": 200, "body": { "quota": {} } },
+    "qwen": { "ok": true, "status": 200, "body": { "data": {} } },
+    "gemini": { "ok": true, "status": 200, "body": { "remaining": 0 } }
+  }
+}
+```
+
+`body` is the provider-native payload; `ok` means that provider returned HTTP
+200 and each provider fails independently. The aggregate route is mounted by
+`gateway/quota_all.py` the same way as `/spend/gemini`, so it appears after the
+next LiteLLM start. The nginx front keeps a 60-second shared cache for every
+quota/balance route; the `/litellm/hermes/...` and prefix-free paths share the
+same cache keys, so one upstream poll per minute serves all callers. The
+response also carries `X-Balance-Cache: MISS|HIT` for diagnostics.
+
 ### Qwen bridge
 
 Qwen's console API is form-encoded, and LiteLLM's generic pass-through re-encodes

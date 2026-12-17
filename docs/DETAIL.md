@@ -64,6 +64,16 @@ receives the resulting numbers through `/api/balance/snapshot`, authorized by th
 same browser session cookie the rest of the Web UI uses. Keys travel in the
 `Authorization` header, never in a URL, and are never logged.
 
+The gateway host also exposes the same reads without the `/litellm/hermes`
+prefix (`https://litellm.tail2e6efb.ts.net/quota/minimax` etc.), plus
+`GET /quota/all` (alias `/quota`) returning `{fetchedAt, ok, providers}` where
+each provider is `{ok, status, body}` on success or `{ok:false, status, error}`
+on failure, with `body` holding the raw upstream payload. The aggregate is mounted by `gateway/quota_all.py`
+through the LiteLLM startup wrapper, so it appears after the proxy starts. The
+gateway's nginx front keeps a 60-second shared cache for the quota/balance
+routes, with the prefixed and prefix-free paths sharing cache keys; the response
+header `X-Balance-Cache` reports `MISS` or `HIT`.
+
 ## Credentials
 
 The bundle reads the DSH credential store:

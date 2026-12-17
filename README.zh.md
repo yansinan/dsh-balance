@@ -12,7 +12,7 @@ Qwen Token Plan 额度。
 DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW 80%↻31d11h ↗ · ⟳
 ```
 
-## 当前状态（v1.8.1）
+## 当前状态（v1.9.0）
 
 | 提供方 | 显示为 | 内容 | 取数顺序 |
 |---|---|---|---|
@@ -157,6 +157,41 @@ general_settings:
 > 这些路由由 LiteLLM 自行加载，日常改动**不需要重启**：DSH 插件禁用/启用即热加载，
 > 千问桥接用 `docker compose up -d` 即生效。只有当 `path` / `target` / `methods`
 > 本身变化时，才等 LiteLLM 重新读取 `config.yaml`。
+
+### 无前缀的额度端点
+
+同一个 LiteLLM 主机也提供不带 `/litellm/hermes` 前缀的路径，方便其他脚本和服务直接调用：
+
+| URL | 方法 | 返回 |
+|---|---|---|
+| `https://litellm.tail2e6efb.ts.net/balance/deepseek` | GET | DeepSeek 余额 |
+| `https://litellm.tail2e6efb.ts.net/quota/minimax` | GET | MiniMax 窗口 |
+| `https://litellm.tail2e6efb.ts.net/quota/stepfun` | GET | StepFun 订阅 |
+| `https://litellm.tail2e6efb.ts.net/quota/qwen` | POST | Qwen Token Plan 原始响应 |
+| `https://litellm.tail2e6efb.ts.net/spend/gemini` | GET | Gemini 月度预算 |
+| `https://litellm.tail2e6efb.ts.net/quota/all` | GET | 所有提供方一次的 JSON（别名 `/quota`） |
+
+`GET /quota/all` 返回一个对象，里面是各家原始响应：
+
+```json
+{
+  "fetchedAt": "2026-12-18T00:00:00.000000+00:00",
+  "ok": true,
+  "providers": {
+    "deepseek": { "ok": true, "status": 200, "body": { "balance_infos": [] } },
+    "minimax": { "ok": true, "status": 200, "body": { "model_remains": [] } },
+    "stepfun": { "ok": true, "status": 200, "body": { "quota": {} } },
+    "qwen": { "ok": true, "status": 200, "body": { "data": {} } },
+    "gemini": { "ok": true, "status": 200, "body": { "remaining": 0 } }
+  }
+}
+```
+
+`body` 是各提供方的原始返回结构；`ok` 表示该提供方 HTTP 状态为 200，单个失败不影响其他
+提供方。该聚合路由由 `gateway/quota_all.py` 以与 `/spend/gemini` 相同的方式挂载，因此会在
+下一次 LiteLLM 启动后出现。nginx 对所有额度/余额路由使用 60 秒共享缓存，
+`/litellm/hermes/...` 与无前缀路径共用缓存键，所以每分钟最多回源一次；响应还会带
+`X-Balance-Cache: MISS|HIT` 便于排查。
 
 ### 千问桥接容器
 
