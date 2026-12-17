@@ -188,8 +188,9 @@ general_settings:
 ```
 
 `body` 是各提供方的原始返回结构；`ok` 表示该提供方 HTTP 状态为 200，单个失败不影响其他
-提供方。该聚合路由由 `gateway/quota_all.py` 以与 `/spend/gemini` 相同的方式挂载，因此会在
-下一次 LiteLLM 启动后出现。nginx 对所有额度/余额路由使用 60 秒共享缓存，
+提供方。该聚合路由由 `gateway/quota_all.py` 以与 `/spend/gemini` 相同的方式挂载，因此需要
+LiteLLM 容器重建（`docker compose up -d`；单纯 `docker restart` 不会应用新增文件挂载）后才会出现。
+nginx 对所有额度/余额路由使用 60 秒共享缓存，
 `/litellm/hermes/...` 与无前缀路径共用缓存键，所以每分钟最多回源一次；响应还会带
 `X-Balance-Cache: MISS|HIT` 便于排查。
 

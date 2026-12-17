@@ -201,7 +201,8 @@ directly:
 `body` is the provider-native payload; `ok` means that provider returned HTTP
 200 and each provider fails independently. The aggregate route is mounted by
 `gateway/quota_all.py` the same way as `/spend/gemini`, so it appears after the
-next LiteLLM start. The nginx front keeps a 60-second shared cache for every
+LiteLLM container is recreated (`docker compose up -d`; a plain `docker restart`
+does not apply new file mounts). The nginx front keeps a 60-second shared cache for every
 quota/balance route; the `/litellm/hermes/...` and prefix-free paths share the
 same cache keys, so one upstream poll per minute serves all callers. The
 response also carries `X-Balance-Cache: MISS|HIT` for diagnostics.
