@@ -7,8 +7,8 @@ budget readout the plugin shows.
 
 It is mounted at ``/spend/gemini`` by ``start_litellm_with_metrics.py`` — the same
 hook that mounts ``/metrics`` — so there is no extra container, no extra port,
-and no nginx change. Mounts are created at startup, so the route appears the next
-time the container starts.
+and no nginx change. Routes are registered at startup, so the route appears the
+next time the container starts.
 
 Budget: ``GEMINI_BUDGET_USD`` (default 10 USD) per calendar month in
 Asia/Shanghai. Displayed in CNY using ``GEMINI_USD_CNY`` (default 7.2).
@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import os
 import time
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import psycopg
-from starlette.applications import Starlette
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from starlette.responses import JSONResponse
-from starlette.routing import Route
 
 BUDGET_USD = float(os.environ.get('GEMINI_BUDGET_USD', '10'))
 USD_CNY = float(os.environ.get('GEMINI_USD_CNY', '7.2'))
@@ -39,11 +39,39 @@ where model ilike 'gemini/%'
 _cache: dict[str, object] = {'at': 0.0, 'value': None}
 
 
+def _libpq_dsn() -> str:
+    """Return DATABASE_URL with only the query parameters libpq accepts.
+
+    LiteLLM 1.114+ rewrites DATABASE_URL in-process and appends Prisma pool
+    options (connection_limit, pool_timeout, pgbouncer, ...). Prisma accepts
+    those, but psycopg raises ``invalid URI query parameter``. Keep every
+    parameter libpq can validate and drop the rest.
+    """
+    url = os.environ['DATABASE_URL']
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    kept = []
+    for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        try:
+            conninfo_to_dict(make_conninfo('', **{key: value}))
+        except psycopg.ProgrammingError:
+            continue
+        kept.append((key, value))
+    return urlunsplit((
+        parts.scheme,
+        parts.netloc,
+        parts.path,
+        urlencode(kept, quote_via=quote),
+        parts.fragment,
+    ))
+
+
 def build_payload() -> dict:
     """Sum this calendar month's Gemini spend and express the budget in CNY."""
     import psycopg as _psycopg
 
-    with _psycopg.connect(os.environ['DATABASE_URL']) as conn:
+    with _psycopg.connect(_libpq_dsn()) as conn:
         with conn.cursor() as cur:
             cur.execute(SQL)
             month_usd, day_usd, calls = cur.fetchone()
@@ -78,5 +106,11 @@ async def spend(_request):
 
 
 def mount_litellm_app(target) -> None:
-    """Mount onto the running proxy app (same pattern as Prometheus /metrics)."""
-    target.mount('/spend/gemini', Starlette(routes=[Route('/', spend, methods=['GET'])]))
+    """Register the route on the running proxy app.
+
+    ``add_route`` serves both spellings directly; a Starlette mount would answer
+    ``/spend/gemini`` with a 307 to ``/spend/gemini/`` and bypass nginx's exact
+    location cache.
+    """
+    target.add_route('/spend/gemini', spend, methods=['GET'])
+    target.add_route('/spend/gemini/', spend, methods=['GET'])

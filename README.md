@@ -308,7 +308,7 @@ flag). Bump `version` first, then `npm publish`.
   (default 7.2) and compares against `GEMINI_BUDGET_USD` (**default 10 USD**,
   ≈¥72). The plugin shows the remaining CNY, so the existing money thresholds
   apply.
-- The spend route is a startup mount, so it appears on the **next** LiteLLM
+- The spend route is registered at startup, so it appears on the **next** LiteLLM
   container start — no restart is needed for anything else. Until then the row
   falls back to `—` with `gateway:http-404` in the tooltip.
 - The readouts are Web UI surfaces, so a headless profile shows nothing.

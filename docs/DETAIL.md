@@ -149,8 +149,14 @@ aggregates `LiteLLM_SpendLogs.spend` for `gemini/*` over the current calendar
 month in `Asia/Shanghai`, converts USD→CNY (`GEMINI_USD_CNY`, default 7.2), and
 reports remaining against `GEMINI_BUDGET_USD` (default 10 USD ≈ ¥72), caching for
 55 s so a 60 s poll never hits Postgres twice per tick. The mount is wrapped in
-try/except so a failure can never stop the proxy from starting. Mounts happen at startup, so the
-route exists after the container is recreated; until then the plugin reports
+try/except so a failure can never stop the proxy from starting. Routes are
+registered at startup for both `/spend/gemini` and `/spend/gemini/` (no 307
+redirect, so nginx's exact-location cache applies); a restart is enough after
+changing this mounted file, while adding the mount itself still needs a
+container recreate. LiteLLM 1.114+ rewrites `DATABASE_URL` in-process with
+Prisma pool parameters (`connection_limit`, `pool_timeout`, ...);
+`gemini_spend.py` filters that URL down to libpq-compatible parameters before
+connecting with psycopg. Until the route exists, the plugin reports
 `unavailable` with `gateway:http-404`.
 
 ## Qwen backup account (Mintgreen)
