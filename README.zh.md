@@ -12,22 +12,20 @@ Qwen Token Plan 额度。
 DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW 80%↻31d11h ↗ · ⟳
 ```
 
-## 当前状态（v1.9.0）
+## 当前状态（v2.0.0）
 
-| 提供方 | 显示为 | 内容 | 取数顺序 |
-|---|---|---|---|
-| **DeepSeek** | `DS` | 各币种账户余额 | 网关 → 本地 Key |
-| **MiniMax** | `MM` | 5 小时与周窗口，各带重置倒计时 | 网关 → 本地 Key |
-| **StepFun** | `SF` | Step Plan 订阅 Credits + 套餐名 + 到期 | 网关 → 本地 Key |
-| **Qwen** | `QW` | Token Plan 窗口（5h / 周 / 月）+ 重置倒计时 | 网关 → 本机 Cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI；key 0 用尽 → Mintgreen 账号 |
-| **Gemini** | `GM` | 月度人民币预算的剩余额，由网关记录的花费折算 | 网关 `/spend/gemini`（取不到时显示 `—`） |
+Host 端已经变成**薄的同源代理**：只从
+[`ai-balance-service`](https://github.com/yansinan/ai-balance-service) 拉取归一化快照
+（经 `https://litellm.tail2e6efb.ts.net/quota`）。provider 抓取、凭据、解析、缓存和回退都在
+服务里，插件本身不持有 API Key、不读 Qwen Cookie、也没有 provider 专用解析逻辑。
 
-**四家都统一走 LiteLLM 网关优先**，本地凭据只作兜底。这样凭据只在网关一处更新，
-不用在每台跑 DSH 的主机上重复维护。
-
-Qwen 有一个备用账号：先读 key 0（千问平台），剩余额度归零后自动改读百炼控制台上的
-Mintgreen 账号——与 LiteLLM fallback 链的顺序一致。备用账号生效时套餐名会显示
-`(Mintgreen)`。
+| 提供方 | 显示为 | 内容 |
+|---|---|---|
+| **DeepSeek** | `DS` | 各币种账户余额 |
+| **MiniMax** | `MM` | 5 小时与周窗口，各带重置倒计时 |
+| **StepFun** | `SF` | Step Plan 订阅 Credits + 套餐名 + 到期 |
+| **Qwen** | `QW` | Token Plan 窗口（5h / 周 / 月）+ 重置倒计时；备用账号生效时显示 `(Mintgreen)` |
+| **Gemini** | `GM` | 月度人民币预算的剩余额（`/spend/gemini` 挂载前显示 `—`） |
 
 展示位置：
 
@@ -38,8 +36,8 @@ Mintgreen 账号——与 LiteLLM fallback 链的顺序一致。备用账号生�
 - 每个读数都可点击跳到该提供方的充值/账户页；悬停显示完整数字、重置/到期时间与数据来源；
   `⟳` 强制刷新
 
-轮询：正常 60 秒；失败的提供方 15 秒后重试，其他提供方仍保持各自的 60 秒缓存，
-一个提供方失败不会让正常的提供方被重新读取。`⟳` 才会强制重新读取全部。
+轮询：正常 60 秒；失败的提供方 15 秒后重试。Host 不再缓存，共享缓存统一在
+nginx / ai-balance-service 一侧；`⟳` 带 `refresh=1` 穿透缓存。
 倒计时每 30 秒刷新。
 
 ## 模型别名对应
@@ -169,30 +167,29 @@ general_settings:
 | `https://litellm.tail2e6efb.ts.net/quota/stepfun` | GET | StepFun 订阅 |
 | `https://litellm.tail2e6efb.ts.net/quota/qwen` | POST | Qwen Token Plan 原始响应 |
 | `https://litellm.tail2e6efb.ts.net/spend/gemini` | GET | Gemini 月度预算 |
-| `https://litellm.tail2e6efb.ts.net/quota/all` | GET | 所有提供方一次的 JSON（别名 `/quota`） |
+| `https://litellm.tail2e6efb.ts.net/quota` | GET | 所有提供方一次的归一化快照 |
 
-`GET /quota/all` 返回一个对象，里面是各家原始响应：
+`GET /quota` 由 `ai-balance-service` 提供（经 LiteLLM `/quota` pass-through 和
+内部 nginx balance pool），返回一个归一化对象：
 
 ```json
 {
-  "fetchedAt": "2026-12-18T00:00:00.000000+00:00",
-  "ok": true,
+  "schema": "ai-balance/v1",
+  "generatedAt": "2026-12-18T00:00:00.000Z",
   "providers": {
-    "deepseek": { "ok": true, "status": 200, "body": { "balance_infos": [] } },
-    "minimax": { "ok": true, "status": 200, "body": { "model_remains": [] } },
-    "stepfun": { "ok": true, "status": 200, "body": { "quota": {} } },
-    "qwen": { "ok": true, "status": 200, "body": { "data": {} } },
-    "gemini": { "ok": true, "status": 200, "body": { "remaining": 0 } }
+    "deepseek": { "status": "ok", "kind": "balance", "wallets": [] },
+    "minimax": { "status": "ok", "kind": "token-plan", "models": [] },
+    "stepfun": { "status": "ok", "kind": "subscription", "remainingPercent": 0 },
+    "qwen": { "status": "ok", "kind": "token-plan", "windows": [] },
+    "gemini": { "status": "unavailable", "reason": "litellm:http-404" }
   }
 }
 ```
 
-`body` 是各提供方的原始返回结构；`ok` 表示该提供方 HTTP 状态为 200，单个失败不影响其他
-提供方。该聚合路由由 `gateway/quota_all.py` 以与 `/spend/gemini` 相同的方式挂载，因此需要
-LiteLLM 容器重建（`docker compose up -d`；单纯 `docker restart` 不会应用新增文件挂载）后才会出现。
-nginx 对所有额度/余额路由使用 60 秒共享缓存，
-`/litellm/hermes/...` 与无前缀路径共用缓存键，所以每分钟最多回源一次；响应还会带
-`X-Balance-Cache: MISS|HIT` 便于排查。
+各 provider 独立失败并保留自己的 `status` / `reason`。外部 nginx 的 `/quota` 优先转给
+LiteLLM `/quota`；LiteLLM 尚未加载该路由或不可用时，回退到内部 nginx balance pool
+（`:8081/_ai-balance/quota`，主 pi0wh、备 x1tablet）。内部池共享缓存 60 秒，
+`?refresh=1` 穿透缓存，响应带 `X-Balance-Cache` / `X-Balance-Upstream` 便于排查。
 
 ### 千问桥接容器
 

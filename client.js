@@ -136,8 +136,13 @@ window.__ModuleLoader__.load({
           return
         }
         const snapshot = await response.json()
-        failed = PROVIDERS.some(id => snapshot?.[id]?.status === 'failed')
-        publish({ snapshot, error: undefined, busy: false, now: Date.now() })
+        // ai-balance-service returns { schema, generatedAt, providers };
+        // keep the existing flat view used by the renderers.
+        const view = snapshot?.providers !== undefined && snapshot.providers !== null && typeof snapshot.providers === 'object'
+          ? { ...snapshot, ...snapshot.providers }
+          : snapshot
+        failed = PROVIDERS.some(id => view?.[id]?.status === 'failed')
+        publish({ snapshot: view, error: undefined, busy: false, now: Date.now() })
       } catch {
         failed = true
         publish({ ...state, error: 'failed', busy: false })

@@ -59,36 +59,31 @@ no local key is configured (or the direct call fails), the Host asks
 | StepFun (Step Plan) | `GET https://api.stepfun.ai/step_plan/v1/usage` | `GET {gateway}/quota/stepfun` |
 | Qwen (Token Plan) | `POST https://cs-data.qianwenai.com/data/api.json` with console Cookie | `POST {gateway}/quota/qwen` → the form-preserving `gateway/` bridge container |
 
-The Host half owns the credentials and performs the requests; the browser only
-receives the resulting numbers through `/api/balance/snapshot`, authorized by the
-same browser session cookie the rest of the Web UI uses. Keys travel in the
-`Authorization` header, never in a URL, and are never logged.
+Since v2.0.0 the Host half holds no credentials and does no provider requests. It
+only proxies the normalized snapshot from
+`https://litellm.tail2e6efb.ts.net/quota`, authorized by the same browser session
+cookie the rest of the Web UI uses. Fetching, provider parsing, fallback and
+caching now live in
+[`ai-balance-service`](https://github.com/yansinan/ai-balance-service): provider
+data comes from LiteLLM; the Qwen console Cookie stays in the balance-side Qwen
+bridge.
 
-The gateway host also exposes the same reads without the `/litellm/hermes`
-prefix (`https://litellm.tail2e6efb.ts.net/quota/minimax` etc.), plus
-`GET /quota/all` (alias `/quota`) returning `{fetchedAt, ok, providers}` where
-each provider is `{ok, status, body}` on success or `{ok:false, status, error}`
-on failure, with `body` holding the raw upstream payload. The aggregate is mounted by `gateway/quota_all.py`
-through the LiteLLM startup wrapper, so it appears after the proxy is recreated
-(`docker compose up -d`; a plain `docker restart` does not apply new file
-mounts). The gateway's nginx front keeps a 60-second shared cache for the quota/balance
-routes, with the prefixed and prefix-free paths sharing cache keys; the response
-header `X-Balance-Cache` reports `MISS` or `HIT`.
+The public `GET /quota` path is served in this order: external nginx →
+LiteLLM `/quota` pass-through → internal nginx balance pool
+(`:8081/_ai-balance/quota`; pi0wh primary, x1tablet backup) →
+ai-balance-service. If LiteLLM has not loaded `/quota` yet or is unavailable,
+external nginx falls back directly to the internal nginx path. The internal pool
+keeps a 60-second shared cache; `?refresh=1` bypasses it and the response
+carries `X-Balance-Cache` and `X-Balance-Upstream`. The old raw aggregate
+`/quota/all` is no longer part of the architecture.
 
 ## Credentials
 
-The bundle reads the DSH credential store:
-
-- DeepSeek: `DEEPSEEK_API_KEY`
-- MiniMax: `MINIMAX_API_KEY`, then `MINIMAX_CN_API_KEY`, then `MINIMAX_SUBSCRIPTION_KEY`
-- StepFun: `STEPFUN_API_KEY`, then `STEP_API_KEY`
-- Qwen: `BAILIAN_CONSOLE_COOKIE` / `QWEN_CONSOLE_COOKIE` / `ALIBABA_TOKEN_PLAN_COOKIE`,
-  plus optional `BAILIAN_CONSOLE_SECTOKEN` / `QWEN_CONSOLE_SEC_TOKEN`
-
-Add them under `refs:` in `$DSH_HOME/.credentials.yaml`, or leave them unset and
-use the gateway fallback. A MiniMax key belongs to exactly one platform; the
-bundle remembers the host that last answered and otherwise tries the
-international hosts before the Chinese ones.
+The plugin no longer reads the DSH credential store. Provider inference API keys
+belong to LiteLLM; Qwen's console Cookie belongs to the Qwen bridge on the
+balance side. The only optional runtime setting is `DSH_BALANCE_QUOTA_URL`
+(default `https://litellm.tail2e6efb.ts.net/quota`) and
+`DSH_BALANCE_TIMEOUT_MS` (default 40000) for the Host proxy.
 
 ## Warning colours
 

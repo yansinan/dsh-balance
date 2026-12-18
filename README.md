@@ -10,24 +10,21 @@ Provider balance and quota in the [DeepSeek Harness](https://github.com/deepseek
 DS ¥14.40 ↗ · MM 5h31%↻2h30m W32%↻5d23h ↗ · SF 89%↻29d22h ↗ · QW 80%↻31d11h ↗ · ⟳
 ```
 
-## Current state (v1.6.1)
+## Current state (v2.0.0)
 
-| Provider | Shown as | Values | Source order |
-|---|---|---|---|
-| **DeepSeek** | `DS` | account balance per currency | gateway → local key |
-| **MiniMax** | `MM` | 5-hour and weekly windows, each with a reset countdown | gateway → local key |
-| **StepFun** | `SF` | Step Plan subscription credits + plan name + expiry | gateway → local key |
-| **Qwen** | `QW` | Token Plan windows (5h / week / month) + reset countdown | gateway → local cookie → [`bl`](https://bailian.aliyun.com/cli/install.md) CLI; key 0 empty → Mintgreen account |
-| **Gemini** | `GM` | remaining of a CNY monthly budget, computed from gateway-recorded spend | gateway `/spend/gemini` (falls back to `—`) |
+The Host half is now a **thin authenticated proxy**. It fetches the normalized
+snapshot from [`ai-balance-service`](https://github.com/yansinan/ai-balance-service)
+through `https://litellm.tail2e6efb.ts.net/quota`; provider fetching, credentials,
+parsing, caching and fallbacks all live there. The plugin itself holds no API key,
+no Qwen cookie and no provider-specific parsing logic.
 
-**All four read through the LiteLLM gateway first.** A local credential is only a
-fallback, so a credential is refreshed in one place — the gateway — instead of on
-every host that runs DSH.
-
-Qwen has a backup account: key 0 (Qianwen platform) is read first and, once its
-remaining quota reaches 0, the reading switches to the Mintgreen account on the
-Bailian console — the same order LiteLLM's fallback chain uses. The plan name
-shows `(Mintgreen)` while the backup is active.
+| Provider | Shown as | Values |
+|---|---|---|
+| **DeepSeek** | `DS` | account balance per currency |
+| **MiniMax** | `MM` | 5-hour and weekly windows, each with a reset countdown |
+| **StepFun** | `SF` | Step Plan credits + plan name + expiry |
+| **Qwen** | `QW` | Token Plan windows (5h / week / month) + reset countdown; `(Mintgreen)` when the backup account is active |
+| **Gemini** | `GM` | remaining of a CNY monthly budget recorded by the gateway (`/spend/gemini`; shows `—` until mounted) |
 
 Surfaces:
 
@@ -39,9 +36,9 @@ Surfaces:
 - Every readout links to that provider's top-up or account page; hovering shows
   the full figures, reset/expiry time and data source; `⟳` forces a refresh.
 
-Polling: every 60 s; a provider that failed is retried every 15 s while the
-other providers keep their 60-second cache, so one failing provider cannot
-re-read the healthy ones. `⟳` forces every provider to be read again.
+Polling: every 60 s; a failed provider is retried every 15 s. The Host no longer
+caches; the shared 60-second cache lives in nginx / ai-balance-service. `⟳`
+passes `refresh=1` through the chain to bypass that cache.
 Countdowns refresh every 30 s.
 
 ## Which model maps to which provider
@@ -180,32 +177,32 @@ directly:
 | `https://litellm.tail2e6efb.ts.net/quota/stepfun` | GET | StepFun subscription |
 | `https://litellm.tail2e6efb.ts.net/quota/qwen` | POST | Qwen Token Plan envelope |
 | `https://litellm.tail2e6efb.ts.net/spend/gemini` | GET | Gemini monthly budget |
-| `https://litellm.tail2e6efb.ts.net/quota/all` | GET | all providers in one JSON (alias: `/quota`) |
+| `https://litellm.tail2e6efb.ts.net/quota` | GET | all providers in one normalized snapshot |
 
-`GET /quota/all` returns one object with every provider's raw body:
+`GET /quota` is served by `ai-balance-service` (through LiteLLM's `/quota`
+pass-through and the internal nginx balance pool). It returns one normalized
+object:
 
 ```json
 {
-  "fetchedAt": "2026-12-18T00:00:00.000000+00:00",
-  "ok": true,
+  "schema": "ai-balance/v1",
+  "generatedAt": "2026-12-18T00:00:00.000Z",
   "providers": {
-    "deepseek": { "ok": true, "status": 200, "body": { "balance_infos": [] } },
-    "minimax": { "ok": true, "status": 200, "body": { "model_remains": [] } },
-    "stepfun": { "ok": true, "status": 200, "body": { "quota": {} } },
-    "qwen": { "ok": true, "status": 200, "body": { "data": {} } },
-    "gemini": { "ok": true, "status": 200, "body": { "remaining": 0 } }
+    "deepseek": { "status": "ok", "kind": "balance", "wallets": [] },
+    "minimax": { "status": "ok", "kind": "token-plan", "models": [] },
+    "stepfun": { "status": "ok", "kind": "subscription", "remainingPercent": 0 },
+    "qwen": { "status": "ok", "kind": "token-plan", "windows": [] },
+    "gemini": { "status": "unavailable", "reason": "litellm:http-404" }
   }
 }
 ```
 
-`body` is the provider-native payload; `ok` means that provider returned HTTP
-200 and each provider fails independently. The aggregate route is mounted by
-`gateway/quota_all.py` the same way as `/spend/gemini`, so it appears after the
-LiteLLM container is recreated (`docker compose up -d`; a plain `docker restart`
-does not apply new file mounts). The nginx front keeps a 60-second shared cache for every
-quota/balance route; the `/litellm/hermes/...` and prefix-free paths share the
-same cache keys, so one upstream poll per minute serves all callers. The
-response also carries `X-Balance-Cache: MISS|HIT` for diagnostics.
+Providers fail independently and keep their own `status` / `reason`. The
+external nginx `/quota` location tries LiteLLM `/quota` first and falls back to
+the internal nginx balance pool (`:8081/_ai-balance/quota`, primary pi0wh,
+backup x1tablet) if LiteLLM is unavailable or its `/quota` route is not loaded
+yet. The internal pool keeps a 60-second shared cache; `?refresh=1` bypasses it
+and `X-Balance-Cache` / `X-Balance-Upstream` expose cache and upstream state.
 
 ### Qwen bridge
 
